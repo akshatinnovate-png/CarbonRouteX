@@ -597,7 +597,7 @@ them — the public instances are rate-limited and offer no uptime guarantee.
 
 ```bash
 node tests/engines.test.mjs     # 103 tests: every engine
-node tests/defence.test.mjs     # 35 tests: one per flaw found and fixed for v3
+node tests/defence.test.mjs     # 43 tests: every flaw fixed for v3, and the EV Switch Report
 node bench/exact.mjs            # the optimiser against every possible plan
 node bench/run.mjs              # against published problems
 node bench/value.mjs            # what weighing carbon is worth
