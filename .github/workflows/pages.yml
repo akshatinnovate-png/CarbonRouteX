@@ -10,6 +10,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -20,7 +22,7 @@ permissions:
 # Let a running deploy finish rather than cancelling it half-published, but
 # never queue more than one behind it.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -34,10 +36,13 @@ jobs:
           node-version: '22'
       # No install step: the suite has no dependencies, by design.
       - run: node tests/engines.test.mjs
+      - run: node tests/defence.test.mjs
+      - run: node bench/exact.mjs
 
   deploy:
     name: Publish
     needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

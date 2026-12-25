@@ -24,6 +24,7 @@ import { ordersPage } from './pages/orders.js';
 import { optimizePage } from './pages/optimize.js';
 import { analyticsPage } from './pages/analytics.js';
 import { carbonPage } from './pages/carbon.js';
+import { electricPage } from './pages/electric.js';
 import { simulationPage } from './pages/simulation.js';
 import { eventsPage } from './pages/events.js';
 import { settingsPage } from './pages/settings.js';
@@ -48,6 +49,7 @@ export const LOGISTICS_TABS = [
   { key: 'orders', label: 'Orders', icon: 'grid', build: ordersPage, group: 'manage' },
   { key: 'analytics', label: 'Analytics', icon: 'chart', build: analyticsPage, group: 'analyse' },
   { key: 'carbon', label: 'Carbon', icon: 'leaf', build: carbonPage, group: 'analyse' },
+  { key: 'electric', label: 'Electric', icon: 'ev', build: electricPage, group: 'analyse' },
   { key: 'events', label: 'Events', icon: 'feed', build: eventsPage, group: 'analyse' },
   { key: 'settings', label: 'Settings', icon: 'layers', build: settingsPage, group: 'system' },
 ];

@@ -99,7 +99,7 @@ export function initLanding(store, { onChoose } = {}) {
         landFact('route', 'Real road routing',
           'Distances and durations come from OpenStreetMap road geometry, not from straight lines drawn between pins.'),
         landFact('leaf', 'Carbon as an objective',
-          'Emissions are optimised alongside time and cost — including the grid intensity at the hour you actually travel.'),
+          'Emissions are optimised alongside time and cost — including how clean the grid is at the hour each vehicle charges.'),
         landFact('chart', 'Every number explained',
           'Each result carries the calculation that produced it. Nothing is asserted that cannot be traced.')),
 

@@ -55,6 +55,10 @@ export class Store {
     this.previousPlan = null;
     this.lastExplanation = null;
     this.counterfactual = null;
+    /** What a cost-only optimiser would have dispatched. */
+    this.conventional = null;
+    /** True once an edit means the published plan no longer matches the data. */
+    this.planStale = false;
     this.optimizeHistory = [];
     this.optimizeStats = null;
     this.optimizing = false;
@@ -121,6 +125,7 @@ export class Store {
       vehiclesById: this.vehiclesById,
     };
     this.planEngine = new PlanEngine(this.matrix, this.ctx);
+    if (s.chargePolicy) this.planEngine.chargePolicy = s.chargePolicy;
     this.optimizer = new Optimizer(this.planEngine, this.ctx);
 
     this.ready = true;
@@ -281,6 +286,7 @@ export class Store {
     Object.assign(d, patch);
     this.persist();
     if (moved) this.invalidateNetwork();
+    this.markEdited();
     emit(EV.ENTITIES_CHANGED, { kind: 'depot', id });
     return d;
   }
@@ -350,6 +356,7 @@ export class Store {
       const d = this.depotsById.get(patch.depotId);
       if (d && !v.routeId) { v.lon = d.lon; v.lat = d.lat; }
     }
+    this.markEdited();
     this.persist();
     emit(EV.ENTITIES_CHANGED, { kind: 'vehicle', id });
     return v;
@@ -359,6 +366,7 @@ export class Store {
     const i = this.vehicles.findIndex((v) => v.id === id);
     if (i < 0) return false;
     const [removed] = this.vehicles.splice(i, 1);
+    this.markEdited();
     this.reindex();
     this.persist();
     this.logEvent('fleet', `Vehicle removed — ${removed.callsign}`);
@@ -404,6 +412,7 @@ export class Store {
     Object.assign(o, patch);
     this.persist();
     if (moved) this.invalidateNetwork();
+    this.markEdited();
     emit(EV.ENTITIES_CHANGED, { kind: 'order', id });
     return o;
   }
@@ -419,9 +428,28 @@ export class Store {
     return true;
   }
 
+  /**
+   * Something a route's cost depends on was edited. Costed routes are thrown
+   * away, and the published plan is flagged until the optimiser runs again.
+   */
+  markEdited() {
+    this.planEngine?.invalidate();
+    if (this.plan) this.planStale = true;
+  }
+
+  /** Choose when depot electric vehicles recharge. Takes effect on the next solve. */
+  setChargePolicy(key) {
+    this.settings.chargePolicy = key;
+    if (this.planEngine) this.planEngine.chargePolicy = key;
+    this.markEdited();
+    this.persist();
+    emit(EV.SETTINGS_CHANGED, this.settings);
+  }
+
   /** The matrix no longer matches the stop set, so it must be refetched. */
   invalidateNetwork() {
     this.matrixStale = true;
+    if (this.plan) this.planStale = true;
     this.planEngine?.invalidate();
     emit(EV.MATRIX_CHANGED, { stale: true });
   }
@@ -476,6 +504,7 @@ export class Store {
   applyPlan(plan, { silent = false, isBaseline = false, trigger = null } = {}) {
     this.previousPlan = isBaseline ? null : this.plan;
     this.plan = plan;
+    this.planStale = false;
     this.routesById = new Map(plan.routes.map((r) => [r.id, r]));
     this.routeByVehicle = new Map(plan.routes.map((r) => [r.vehicleId, r]));
 
@@ -549,7 +578,7 @@ export class Store {
     }
   }
 
-  async optimizeFleet({ label = 'Optimised plan', trigger = 'Manual optimisation', iterations } = {}) {
+  async optimizeFleet({ label = 'Optimised plan', trigger = 'Manual optimisation', iterations, warmStart = null } = {}) {
     if (this.optimizing) return null;
     if (!this.vehicles.length || !this.openOrders().length || !this.depots.length) {
       emit(EV.TOAST, {
@@ -573,8 +602,11 @@ export class Store {
         startMinutes: this.clockMinutes,
         iterations,
         label,
-        baseline: null,
-        seed: 7 + this.log.length,
+        // Same inputs, same plan — every time. A result nobody can reproduce
+        // is a result nobody can check.
+        seed: 7,
+        warmStart,
+        compareConventional: true,
         onProgress: (p) => { this.optimizeProgress = p; emit(EV.OPT_PROGRESS, p); },
       });
       if (!result) return null;
@@ -582,6 +614,7 @@ export class Store {
       this.optimizeHistory = result.history;
       this.optimizeStats = result.stats;
       this.baseline = result.baseline;
+      this.conventional = result.conventional;
       this.applyPlan(result.plan, { trigger });
 
       if (before) {
@@ -620,7 +653,6 @@ export class Store {
         vehicles: this.vehicles,
         orders: this.openOrders(),
         startMinutes: this.clockMinutes,
-        baseline: this.baseline,
         onProgress: (p) => { this.optimizeProgress = p; emit(EV.OPT_PROGRESS, p); },
       });
       this.pareto = result;
@@ -644,6 +676,10 @@ export class Store {
     this.preset = 'custom';
     this.persist();
     emit(EV.WEIGHTS_CHANGED, this.weights);
+    // The comparison column described the previous weights' plan.
+    if (this.baseline) {
+      this.counterfactual = comparePlans(this.baseline, cand, { labelBefore: 'Baseline dispatch', labelAfter: 'CarbonRoute' });
+    }
     this.applyPlan(cand, { trigger: `Frontier candidate ${cand.id}` });
     if (before) {
       this.lastExplanation = explainReplan(before, cand, { trigger: `Frontier candidate ${cand.id}`, weights: this.weights });
@@ -845,6 +881,7 @@ export class Store {
       const set = buildTripOptions(alts, {
         vehicleKey: p.vehicleKey,
         departMinutes: depart,
+        chargeMinutes: p.chargeMinutes,
         consumption: custom?.consumption,
       });
       const chosen = set.options.find((o) => o.key === p.optionKey) || set.options[0] || null;
@@ -1137,7 +1174,15 @@ export class Store {
 
     for (const v of this.vehicles) {
       const was = v.available;
-      v.available = !s.disabledVehicles.includes(v.id);
+      // Only bring back what a scenario took away. A vehicle the operator took
+      // off the road by hand stays off it.
+      if (s.disabledVehicles.includes(v.id)) {
+        if (was) v.scenarioDisabled = true;
+        v.available = false;
+      } else if (v.scenarioDisabled) {
+        v.scenarioDisabled = false;
+        v.available = true;
+      }
       if (was && !v.available) {
         this.logEvent('exception', `${v.callsign} taken out of service`);
         this.raiseAlert('high', `${v.callsign} disabled`,
@@ -1149,7 +1194,7 @@ export class Store {
       const o = this.ordersById.get(orderId);
       if (!o) continue;
       if (o.originalDeadline == null) o.originalDeadline = o.deadline;
-      o.deadline = clamp(o.originalDeadline + delta, o.windowOpen + 20, SIM.dayEndMinutes + 180);
+      o.deadline = clamp(o.originalDeadline + delta, o.windowOpen + 20, SIM.horizonDays * 1440);
     }
     this.reindex();
     this.scenario = JSON.parse(JSON.stringify(s));
@@ -1167,7 +1212,7 @@ export class Store {
         + `${dur(impacted.metrics.minutes - beforePlan.metrics.minutes)} added fleet time`);
     }
 
-    const plan = await this.optimizeFleet({ trigger: trigger || `Replan — ${label}`, label: 'Recovery plan' });
+    const plan = await this.optimizeFleet({ trigger: trigger || `Replan — ${label}`, label: 'Recovery plan', warmStart: impacted });
     if (!plan) return null;
 
     // Honest before/after: the OLD plan under the NEW conditions vs the new
@@ -1196,22 +1241,26 @@ export class Store {
       mutator(this);
       this.planEngine.invalidate();
       this.reindex();
+      // The plan in force, facing the same change — not its old, easier numbers.
+      const facing = before
+        ? this.planEngine.buildPlan(new Map(before.routes.map((r) => [r.vehicleId, r.orderIds])),
+          this.weights, { label: 'Current plan', startMinutes: this.clockMinutes })
+        : null;
       const result = await this.optimizer.optimize({
         vehicles: this.vehicles,
         orders: this.openOrders(),
         weights: this.weights,
         startMinutes: this.clockMinutes,
-        iterations: Math.round(OPTIMIZER.maxIterations * 0.55),
         label: label || 'What-if plan',
-        seed: 23,
+        warmStart: facing,
       });
       if (!result) return null;
       return {
         label,
-        before,
+        before: facing,
         after: result.plan,
-        comparison: comparePlans(before, result.plan, { labelBefore: 'Current plan', labelAfter: label || 'What-if' }),
-        explanation: before ? explainReplan(before, result.plan, { trigger: label, weights: this.weights }) : null,
+        comparison: comparePlans(facing || result.baseline, result.plan, { labelBefore: 'Current plan, unchanged', labelAfter: 'Re-optimised' }),
+        explanation: facing ? explainReplan(facing, result.plan, { trigger: label, weights: this.weights }) : null,
       };
     } finally {
       this.matrix.setTrafficMultiplier(snapshot.multiplier);
@@ -1276,7 +1325,7 @@ export class Store {
       const route = this.routeByVehicle.get(v.id);
       const need = route ? route.energyFraction : 0;
       const arrival = v.energyLevel - need;
-      if (route && route.orderIds.length && arrival < 0.12) {
+      if (route && route.orderIds.length && !route.refuelStops && arrival < 0.12) {
         this.raiseAlert('high', `${v.callsign} approaching range threshold`,
           `Plan consumes ${pct(need, 0)} of range; vehicle would arrive at ${pct(Math.max(arrival, 0), 0)}.`,
           { kind: 'vehicle', id: v.id });

@@ -14,7 +14,7 @@
 
 import { OBJECTIVES } from '../config.js';
 import { dur, km, kg, money, num, pct, signedPct, clock } from '../util/format.js';
-import { attributeEmissions, intensityAt, cleanestHour } from './emissions.js';
+import { attributeEmissions, cleanestHour } from './emissions.js';
 
 const MATERIAL = 0.015; // below 1.5% relative change we do not claim an effect
 
@@ -43,6 +43,21 @@ export function comparePlans(before, after, { labelBefore = 'Before', labelAfter
     r.worsened = r.lowerBetter ? r.delta > 1e-9 : r.delta < -1e-9;
     r.material = Math.abs(r.rel) >= MATERIAL || (r.key === 'unserved' && r.delta !== 0) || (r.key === 'vehiclesUsed' && r.delta !== 0);
   }
+  // Two plans that deliver different numbers of parcels cannot be compared on
+  // totals. Say so, and add the per-delivery figures that can be.
+  const comparable = a.unserved === b.unserved;
+  if (!comparable) {
+    for (const [key, label, short, fmt] of [
+      ['co2PerStop', 'CO₂e per delivery', 'CO₂e per delivery', (v) => kg(v, 2)],
+      ['costPerStop', 'Cost per delivery', 'cost per delivery', (v) => money(v)]]) {
+      const delta = b[key] - a[key];
+      const rel = a[key] > 1e-9 ? delta / a[key] : 0;
+      rows.push({
+        key, label, short, before: a[key], after: b[key], fmt, lowerBetter: true, delta, rel,
+        improved: delta < -1e-9, worsened: delta > 1e-9, material: Math.abs(rel) >= MATERIAL,
+      });
+    }
+  }
   const gains = rows.filter((r) => r.improved && r.material);
   const losses = rows.filter((r) => r.worsened && r.material);
 
@@ -61,8 +76,13 @@ export function comparePlans(before, after, { labelBefore = 'Before', labelAfter
     verdict = `${labelAfter} trades ${listPhrase(losses.map((l) => l.short))} for ${listPhrase(gains.map((g) => g.short))}.`;
   }
 
+  if (!comparable) {
+    verdict += ` These plans deliver different amounts (${num(a.stops)} stops against ${num(b.stops)}), so read the per-delivery figures, not the totals.`;
+  }
+
   return {
     verdict,
+    comparable,
     rows,
     gains, losses,
     labelBefore, labelAfter,
@@ -144,30 +164,22 @@ export function explainRoute(route, context = {}) {
   }
 
   // Energy margin.
-  if (vehicle && route.energyFraction != null) {
+  if (vehicle && route.energyFraction != null && !route.refuelStops) {
     const arrival = vehicle.energyLevel - route.energyFraction;
     if (arrival < 0.18) {
       drivers.push({ sign: '-', label: 'thin energy margin', magnitude: 1 - arrival, detail: `returns at ~${pct(Math.max(arrival, 0), 0)} state of charge` });
     }
   }
 
-  // Grid timing for battery-electric vehicles.
-  if (vehicle && vehicle.energyType === 'bev') {
-    const now = intensityAt('bev', route.startMinutes);
+  // Charging hours. What matters is when the battery is filled, not when the
+  // vehicle is driven.
+  if (route.charge) {
     const best = cleanestHour();
-    if (now > best.intensity * 1.25) {
-      drivers.push({
-        sign: '-', label: 'carbon-intense grid window',
-        magnitude: Math.min(1, (now - best.intensity) / best.intensity),
-        detail: `grid at ${num(now, 2)} kg/kWh vs ${num(best.intensity, 2)} at ${String(best.hour).padStart(2, '0')}:00`,
-      });
-    } else if (now < best.intensity * 1.1) {
-      drivers.push({
-        sign: '+', label: 'clean grid window',
-        magnitude: 0.6,
-        detail: `charging carbon intensity ${num(now, 2)} kg/kWh, near the day's cleanest`,
-      });
-    }
+    const over = route.charge.intensity / best.intensity - 1;
+    const slot = `recharges from ${clock(route.charge.startMinutes)} at ${num(route.charge.intensity, 2)} kg/kWh, `
+      + `against ${num(best.intensity, 2)} at the cleanest hour (${String(best.hour).padStart(2, '0')}:00)`;
+    if (over > 0.12) drivers.push({ sign: '-', label: 'charges on dirtier night-time power', magnitude: Math.min(1, over), detail: slot });
+    else if (over < 0.05) drivers.push({ sign: '+', label: 'charges near the cleanest hour', magnitude: 0.6, detail: slot });
   }
 
   drivers.sort((a, b) => b.magnitude - a.magnitude);
@@ -277,19 +289,21 @@ export function explainCarbon(plan) {
     for (const leg of r.legs || []) legs.push({ factors: leg.factors, emissions: leg.co2 });
   }
   const buckets = attributeEmissions(legs);
-  const total = Object.values(buckets).reduce((a, b) => a + b, 0) || 1;
+  const stationary = Math.max(0, (plan.metrics?.co2 ?? 0) - legs.reduce((a, l) => a + l.emissions, 0));
+  const total = Object.values(buckets).reduce((a, b) => a + b, 0) + stationary || 1;
   const parts = [
     { key: 'baseline', label: 'Unavoidable (distance × drivetrain)', value: buckets.baseline },
     { key: 'payload', label: 'Payload mass', value: buckets.payload },
     { key: 'congestion', label: 'Congestion & speed profile', value: buckets.congestion },
+    { key: 'stationary', label: 'Idling at stops', value: stationary },
     { key: 'terrain', label: 'Terrain / gradient', value: buckets.terrain },
-  ].map((p) => ({ ...p, share: p.value / total }));
+  ].filter((p) => p.key === 'baseline' || p.value > 1e-9).map((p) => ({ ...p, share: p.value / total }));
 
   const addressable = parts.filter((p) => p.key !== 'baseline').reduce((a, p) => a + p.value, 0);
   return {
     parts, total, addressable,
-    verdict: `${pct(addressable / total, 1)} of the plan's estimated CO₂e comes from factors the optimiser can act on — routing around congestion, sequencing payload, and avoiding gradient.`,
-    basis: `Attributed across ${num(legs.length)} road legs by decomposing each leg's load, speed and gradient multipliers.`,
+    verdict: `${pct(addressable / total, 1)} of the plan's estimated CO₂e comes from load, traffic and idling — things the order and timing of a round can change. The rest is distance and drivetrain.`,
+    basis: `Attributed across ${num(legs.length)} road legs by decomposing each leg's load and speed multipliers. Hills are not modelled yet, so they are not claimed.`,
   };
 }
 

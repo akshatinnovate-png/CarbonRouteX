@@ -1073,13 +1073,13 @@ suite('Personal trip engine', () => {
       'and never claims only one road existed');
   });
 
-  test('an electric car is charged the grid intensity of the hour it travels', () => {
-    const noon = evaluateTrip(ALTS[0], { vehicleKey: 'EV', departMinutes: 12 * 60 });
-    const evening = evaluateTrip(ALTS[0], { vehicleKey: 'EV', departMinutes: 19 * 60 });
+  test('an electric car is charged the grid intensity of the hour it is plugged in', () => {
+    const noon = evaluateTrip(ALTS[0], { vehicleKey: 'EV', departMinutes: 12 * 60, chargeMinutes: 12 * 60 });
+    const evening = evaluateTrip(ALTS[0], { vehicleKey: 'EV', departMinutes: 19 * 60, chargeMinutes: 19 * 60 });
     greater(evening.intensity, noon.intensity, 'the evening grid is dirtier per kWh');
     greater(evening.co2, noon.co2, 'so the same journey emits more');
-    // Both levers move together: the evening peak is also slower, and sitting
-    // in traffic burns energy as well as time.
+    // Leaving in the evening is a separate cost: the road is slower, and
+    // sitting in traffic burns energy as well as time.
     greater(evening.congestion, noon.congestion, 'the evening is more congested');
     greater(evening.minutes, noon.minutes, 'which makes the drive longer');
   });

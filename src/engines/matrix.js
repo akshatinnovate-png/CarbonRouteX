@@ -20,8 +20,11 @@ import { TRAFFIC, VEHICLE_TYPES } from '../config.js';
 import { clamp } from '../util/math.js';
 import { demandAt, congestionFrom } from './traffic.js';
 import { edgeEnergy } from './energy.js';
-import { intensityAt } from './emissions.js';
-import { ENERGY } from '../config.js';
+import { intensityAt, priceAt } from './emissions.js';
+import { ENERGY, GRID } from '../config.js';
+
+const bevAverage = () => ENERGY.gridIntensity.reduce((a, b) => a + b, 0) / 24
+  / ((1 - GRID.lineLoss) * (1 - GRID.chargerLoss));
 
 export class NetworkMatrix {
   constructor() {
@@ -172,8 +175,10 @@ export class NetworkMatrix {
       type,
       payload,
       clockMinutes,
-      intensity: intensityAt(type.energyType, clockMinutes),
-      price: ENERGY.pricePerUnit[type.energyType],
+      // Electric legs are costed at the daily average here; the plan engine
+      // replaces that with the hours the battery was actually charged in.
+      intensity: type.energyType === 'bev' ? bevAverage() : intensityAt(type.energyType),
+      price: type.energyType === 'bev' ? ENERGY.tariff.other / (1 - GRID.chargerLoss) : priceAt(type.energyType),
     };
   }
 }

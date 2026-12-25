@@ -53,6 +53,7 @@ export function optimizePage(store, map) {
         el('div.grid-2', null, objectivesCard(), planCard()),
         convergenceCard(),
         frontierCard())));
+    updateDirty();
   });
 
   function readiness() {
@@ -141,7 +142,7 @@ export function optimizePage(store, map) {
     const node = document.getElementById('weights-dirty');
     if (!node) return;
     const round = (w) => Object.fromEntries(Object.entries(w || {}).map(([k, v]) => [k, Math.round(v * 100)]));
-    const dirty = store.plan && JSON.stringify(round(store.plan.weights)) !== JSON.stringify(round(store.weights));
+    const dirty = store.plan && (store.planStale || JSON.stringify(round(store.plan.weights)) !== JSON.stringify(round(store.weights)));
     setText(node, dirty ? 'CHANGED — RE-RUN' : '');
     node.style.color = dirty ? 'var(--gold-deep)' : 'var(--faint)';
   }

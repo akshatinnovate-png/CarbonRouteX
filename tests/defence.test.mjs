@@ -1,0 +1,266 @@
+/**
+ * DEFENCE TESTS
+ *
+ * One test for each flaw found while preparing this project for a jury. Every
+ * one of these failed, or could not have been written, against version 2.0.
+ */
+import './harness.mjs';
+import { suite, test, run, assert, equal, close, greater, atMost } from './harness.mjs';
+import { world, bruteForce } from '../bench/exact.mjs';
+import { ENERGY, GRID, OPTIMIZER, PRESETS, SOURCES, VEHICLE_TYPES, gridCurve } from '../src/config.js';
+import { gridIntensityAt, intensityAt, lossMultiplier, planCharge, priceAt } from '../src/engines/emissions.js';
+import { finalisePlan, normaliseWeights, referenceFrom, scorePlan } from '../src/engines/plan.js';
+import { comparePlans, explainCarbon } from '../src/engines/explain.js';
+import { againstDiesel, chargingSheet, electrifyNext } from '../src/engines/electric.js';
+import { departureSweep, evaluateTrip } from '../src/engines/personal.js';
+import { speedFactor } from '../src/engines/energy.js';
+import { Store } from '../src/core/store.js';
+
+const W = normaliseWeights(PRESETS.balanced);
+const GREEN = normaliseWeights(PRESETS.greenest);
+
+async function storeWith({ stops = 8, types = ['diesel_van'], kg = 100 } = {}) {
+  localStorage.removeItem('carbonroute:workspace:v2');
+  const s = new Store();
+  s.osrm._fetch = async () => { throw new Error('offline'); };
+  s.geocode.probe = async () => ({ ok: false });
+  await s.init();
+  s.workspace.depots.length = 0; s.workspace.vehicles.length = 0; s.workspace.orders.length = 0;
+  s.reindex();
+  const d = s.addDepot({ name: 'D', lon: 86.2, lat: 22.8 });
+  for (const type of types) s.addVehicle({ type, depotId: d.id, energyLevel: 1 });
+  for (let i = 0; i < stops; i++) {
+    s.addOrder({ lon: 86.2 + Math.sin(i * 2.1) * 0.08, lat: 22.8 + Math.cos(i * 1.3) * 0.07, weightKg: kg, deadline: 1200 });
+  }
+  return s;
+}
+const quiet = async (fn) => { const e = console.error; console.error = () => {}; try { return await fn(); } finally { console.error = e; } };
+
+suite('Grid and charging physics', () => {
+  test('the grid curve reproduces the published average and swing', () => {
+    const c = ENERGY.gridIntensity;
+    close(c.reduce((a, b) => a + b, 0) / 24, 0.675, 1e-9, 'CEA v22 average');
+    close((Math.max(...c) - Math.min(...c)) / Math.max(...c), 0.19, 1e-9, 'CSEP hourly gap');
+  });
+  test('electricity carries its line and charger losses', () => {
+    close(lossMultiplier(), 1 / (0.8336 * 0.9), 1e-9);
+    close(intensityAt('bev', 600), gridIntensityAt(600) * lossMultiplier(), 1e-12);
+  });
+  test('driving hour does not change an electric trip’s intensity; charging hour does', () => {
+    const road = { id: 'a', km: 10, minutes: 20, points: [] };
+    const at = (departMinutes, chargeMinutes) => evaluateTrip(road, { vehicleKey: 'EV', departMinutes, chargeMinutes });
+    equal(at(12 * 60, 1320).intensity, at(19 * 60, 1320).intensity);
+    greater(at(600, 19 * 60).co2, at(600, 12 * 60).co2);
+    const sweep = departureSweep(road, { vehicleKey: 'EV', fromMinutes: 480 });
+    assert(sweep.slots.every((s) => s.intensity === sweep.slots[0].intensity), 'leaving later cannot clean the battery');
+  });
+  test('a vehicle never charges while it is on the road', () => {
+    const type = VEHICLE_TYPES.ev_van;
+    for (const policy of ['smart', 'overnight', 'return']) {
+      for (const [back, leave] of [[1080, 480], [700, 480], [1500, 480], [3000, 480]]) {
+        const c = planCharge(type, 30, back, leave, policy);
+        assert(c.startMinutes >= back, `${policy} starts after the return`);
+        assert(!c.fits || c.endMinutes <= c.nextDepart + 1e-6, `${policy} ends before the next shift`);
+      }
+    }
+  });
+  test('the smart slot is never dirtier than the alternatives', () => {
+    for (let back = 480; back < 1900; back += 37) {
+      const of = (p) => planCharge(VEHICLE_TYPES.ev_van, 25, back, 480, p).intensity;
+      atMost(of('smart'), of('return') + 1e-9); atMost(of('smart'), of('overnight') + 2e-3);
+    }
+  });
+  test('a session longer than the parking time is reported, not hidden', () => {
+    const c = planCharge(VEHICLE_TYPES.ev_van, 200, 1300, 480, 'smart');
+    equal(c.fits, false);
+  });
+  test('the solar-hours tariff applies from 09:00 to 16:00', () => {
+    close(priceAt('bev', 12 * 60) * 0.9, 7.0, 1e-9); close(priceAt('bev', 20 * 60) * 0.9, 8.7, 1e-9);
+  });
+  test('electric and combustion engines have different best speeds', () => {
+    greater(speedFactor(20, 'diesel'), speedFactor(20, 'bev'));
+    close(speedFactor(40, 'bev'), 1, 1e-9); close(speedFactor(62), 1, 1e-9);
+  });
+  test('every factor states where it came from', () => {
+    for (const s of SOURCES) {
+      assert(['published', 'reported', 'assumption'].includes(s.status), s.key);
+      if (s.status !== 'assumption') assert(/^https:/.test(s.url), `${s.key} has a link`);
+    }
+  });
+});
+
+suite('Books that balance', () => {
+  test('an electric route’s legs and idling add up to its total', () => {
+    const w = world({ seed: 5, stops: 5, types: ['ev_van'] });
+    const r = w.engine.evaluateRoute(w.vehicles[0], w.orders.map((o) => o.id), W);
+    const legs = r.legs.reduce((a, l) => a + l.co2, 0);
+    greater(r.co2, legs); close(r.co2, r.units * r.chargeIntensity, 1e-9);
+    const plan = finalisePlan([r], [], W, w.ctx);
+    close(explainCarbon(plan).total, r.co2, 1e-6);
+  });
+  test('drivers are paid for the whole shift, not only for driving', () => {
+    const w = world({ seed: 5, stops: 5, types: ['diesel_van'] });
+    const ids = w.orders.map((o) => o.id);
+    const before = w.engine.evaluateRoute(w.vehicles[0], ids, W).cost;
+    w.orders[4].serviceMinutes += 60; w.engine.invalidate();
+    const after = w.engine.evaluateRoute(w.vehicles[0], ids, W).cost;
+    greater(after - before, VEHICLE_TYPES.diesel_van.driverCostPerHr * 0.99, 'an extra hour costs an hour’s wage');
+  });
+  test('litres, kilograms and kilowatt-hours are never added together', () => {
+    const w = world({ seed: 5, stops: 4, types: ['ev_van', 'diesel_van'] });
+    const plan = w.engine.buildPlan(new Map([['V0', ['O0', 'O1']], ['V1', ['O2', 'O3']]]), W);
+    equal(plan.metrics.units, undefined);
+    greater(plan.metrics.energy.bev, 0); greater(plan.metrics.energy.diesel, 0);
+  });
+  test('the fast score is exactly the published score', () => {
+    const w = world({ seed: 9, stops: 6, types: ['ev_van', 'diesel_van'] });
+    const lists = new Map([['V0', ['O0', 'O3', 'O1']], ['V1', ['O2', 'O4']]]);
+    const plan = w.engine.buildPlan(lists, GREEN);
+    const ref = referenceFrom(plan);
+    const routes = new Map(plan.routes.map((r) => [r.vehicleId, r]));
+    close(w.optimizer.quickScore(routes, plan.unserved, GREEN, ref), scorePlan(plan, GREEN, ref).score, 1e-9);
+  });
+});
+
+suite('Fair comparisons', () => {
+  test('no plan on the frontier wins by leaving parcels behind', async () => {
+    const w = world({ seed: 3, stops: 6, types: ['ev_van'] });
+    w.orders.forEach((o) => { o.weightKg = 260; });
+    const { candidates, frontier } = await w.optimizer.frontier({ ...w, samples: 6 });
+    const least = Math.min(...candidates.map((c) => c.metrics.unserved));
+    assert(frontier.length > 0 && frontier.every((c) => c.metrics.unserved === least));
+  });
+  test('nothing is ever worth dropping a delivery for', async () => {
+    const w = world({ seed: 4, stops: 2, types: ['diesel_truck'] });
+    const { plan } = await w.optimizer.optimize({ ...w, weights: GREEN });
+    equal(plan.metrics.unserved, 0);
+  });
+  test('the baseline never overloads a vehicle to look busy', () => {
+    const w = world({ seed: 4, stops: 6, types: ['ev_van'] });
+    w.orders.forEach((o) => { o.weightKg = 400; });
+    const base = w.optimizer.buildBaseline(w.vehicles, w.orders, W);
+    equal(base.metrics.hardViolations, 0); greater(base.metrics.unserved, 0);
+  });
+  test('plans that deliver different amounts are flagged and compared per delivery', () => {
+    const w = world({ seed: 4, stops: 5, types: ['ev_van'] });
+    const a = w.engine.buildPlan(new Map([['V0', ['O0', 'O1']]]), W);
+    const b = w.engine.buildPlan(new Map([['V0', ['O0', 'O1', 'O2', 'O3']]]), W);
+    const c = comparePlans(a, b);
+    equal(c.comparable, false);
+    assert(c.rows.some((r) => r.key === 'co2PerStop') && /per-delivery/.test(c.verdict));
+  });
+  test('the result is never worse than hand dispatch or the plan it replaces', async () => {
+    for (let seed = 20; seed < 26; seed++) {
+      const w = world({ seed, stops: 9, types: ['ev_van', 'diesel_van'] });
+      const first = await w.optimizer.optimize({ ...w, weights: W });
+      atMost(first.plan.score, first.baseline.score + 1e-9);
+      w.matrix.setTrafficMultiplier(1.6);
+      const facing = w.engine.buildPlan(new Map(first.plan.routes.map((r) => [r.vehicleId, r.orderIds])), W);
+      const second = await w.optimizer.optimize({ ...w, weights: W, warmStart: facing, iterations: 5 });
+      atMost(second.plan.score, scorePlan(facing, W, second.reference).score + 1e-9);
+    }
+  });
+});
+
+suite('The optimiser finds the best plan', () => {
+  for (const [i, preset] of ['fastest', 'cheapest', 'greenest', 'balanced'].entries()) {
+    test(`${preset}: equals the best of every possible plan`, async () => {
+      const w = world({ seed: 60 + i, stops: 5, types: ['ev_van', 'diesel_van'] });
+      const weights = normaliseWeights(PRESETS[preset]);
+      const { best } = bruteForce(w, weights);
+      const { plan } = await w.optimizer.optimize({ ...w, weights, iterations: 3000 });
+      close(plan.score, best, 1e-9);
+    });
+  }
+  test('the same inputs give the same plan, every time', async () => {
+    const once = async () => {
+      const w = world({ seed: 77, stops: 14, types: ['ev_van', 'diesel_van', 'ev_truck'] });
+      const { plan } = await w.optimizer.optimize({ ...w, weights: W });
+      return JSON.stringify(plan.routes.map((r) => r.orderIds));
+    };
+    equal(await once(), await once());
+  });
+  test('a hidden tab cannot freeze a solve', async () => {
+    const real = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 0; // what a background tab does
+    try {
+      const w = world({ seed: 77, stops: 8, types: ['ev_van', 'diesel_van'] });
+      const { plan } = await w.optimizer.optimize({ ...w, weights: W, iterations: 1500 });
+      equal(plan.metrics.unserved, 0);
+    } finally { globalThis.requestAnimationFrame = real; }
+  });
+});
+
+suite('Edits during a live demo', () => {
+  test('changing a vehicle’s type changes its numbers', () => quiet(async () => {
+    const s = await storeWith();
+    await s.optimizeFleet();
+    const diesel = s.plan.metrics.co2;
+    s.updateVehicle(s.vehicles[0].id, { type: 'ev_van' });
+    equal(s.planStale, true);
+    await s.optimizeFleet();
+    const edited = s.plan.metrics.co2;
+    const fresh = await storeWith({ types: ['ev_van'] });
+    await fresh.optimizeFleet();
+    close(edited, fresh.plan.metrics.co2, 1e-6); greater(diesel, edited);
+    equal(s.planStale, false);
+  }));
+  test('a parcel edited to 5,000 kg is refused by a 900 kg van', () => quiet(async () => {
+    const s = await storeWith({ stops: 4, types: ['ev_van'] });
+    await s.optimizeFleet();
+    s.updateOrder(s.orders[0].id, { weightKg: 5000 });
+    await s.optimizeFleet();
+    equal(s.plan.metrics.unserved, 1); equal(s.plan.metrics.hardViolations, 0);
+  }));
+  test('a vehicle taken off the road by hand stays off through a replan', () => quiet(async () => {
+    const s = await storeWith({ types: ['ev_van', 'diesel_van'] });
+    await s.optimizeFleet();
+    s.updateVehicle(s.vehicles[0].id, { available: false });
+    s.setScenarioTraffic('plus30');
+    await s.replan();
+    equal(s.vehicles[0].available, false);
+  }));
+  test('moving a deadline on day three does not drag it back to day one', () => quiet(async () => {
+    const s = await storeWith();
+    const o = s.orders[0];
+    s.updateOrder(o.id, { deadline: 3 * 1440 });
+    await s.optimizeFleet();
+    s.setScenarioDeadline(o.id, -60);
+    await s.replan();
+    equal(o.deadline, 3 * 1440 - 60);
+  }));
+  test('three plans are kept apart: by hand, cost-only, carbon-aware', () => quiet(async () => {
+    const s = await storeWith({ stops: 10, types: ['ev_van', 'diesel_van'] });
+    s.applyPreset('greenest');
+    await s.optimizeFleet();
+    atMost(s.plan.metrics.co2, s.conventional.metrics.co2 + 1e-6);
+    atMost(s.conventional.metrics.cost, s.plan.metrics.cost + 1e-6);
+  }));
+});
+
+suite('Electric page', () => {
+  test('sheet, diesel comparison and ranking agree with the plan', async () => {
+    const w = world({ seed: 8, stops: 8, types: ['ev_van', 'diesel_van'] });
+    w.engine.chargePolicy = 'return';
+    const plan = w.engine.buildPlan(new Map([['V0', ['O0', 'O1', 'O2', 'O3']], ['V1', ['O4', 'O5', 'O6', 'O7']]]), W);
+    const [row] = chargingSheet(plan, w.ctx, 'return');
+    close(row.options.return.co2, plan.routes[0].co2, 1e-9);
+    const [vs] = againstDiesel(plan, w.ctx, w.engine);
+    greater(vs.breakEven, GRID.average, 'an e-van beats a diesel van on today’s grid');
+    const [next] = electrifyNext(plan, w.ctx, w.engine);
+    equal(next.vehicle.id, 'V1'); greater(next.co2Saved, 0);
+  });
+  test('at the break-even grid the two really are equal', () => {
+    const w = world({ seed: 8, stops: 4, types: ['ev_van'] });
+    const plan = w.engine.buildPlan(new Map([['V0', ['O0', 'O1', 'O2', 'O3']]]), W);
+    const [vs] = againstDiesel(plan, w.ctx, w.engine);
+    close(plan.routes[0].units * vs.breakEven * lossMultiplier(), vs.diesel.co2, 1e-9);
+  });
+  test('a flat grid removes the charging-hour effect entirely', () => {
+    const flat = gridCurve({ hourlyGap: 0 });
+    assert(flat.every((v) => Math.abs(v - 0.675) < 1e-12));
+  });
+});
+
+assert(OPTIMIZER.unservedPenalty > 1, 'config');
+run();

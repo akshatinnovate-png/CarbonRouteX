@@ -158,6 +158,14 @@ export function tripPage(store, map) {
             })),
           leaveNow ? null : departAt)),
 
+      PERSONAL_VEHICLES[store.personal.vehicleKey]?.energyType === 'bev' ? el('div.trip-field', null,
+        el('span.label', { text: 'You charge at' }),
+        el('div.segmented', { role: 'group', 'aria-label': 'Charging time' },
+          ...[[12 * 60, 'Midday'], [19 * 60, 'Evening'], [22 * 60, 'Overnight']].map(([m, text]) => el('button', {
+            type: 'button', text, 'aria-pressed': String((store.personal.chargeMinutes ?? 1320) === m),
+            onclick: () => { store.setPersonal({ chargeMinutes: m }); render(); if (store.trip) recompute(); },
+          })))) : null,
+
       el('button.btn-optimize', {
         type: 'button',
         disabled: store.tripPending,
@@ -437,6 +445,7 @@ export function tripPage(store, map) {
       vehicleKey: store.personal.vehicleKey,
       fromMinutes: trip.departMinutes,
       hours: 12,
+      chargeMinutes: store.personal.chargeMinutes,
       consumption: custom?.consumption,
     });
     if (!sweep.slots.length) return null;
@@ -472,7 +481,7 @@ export function tripPage(store, map) {
       sweep.worthWaiting ? chip('a cleaner hour exists', 'gold') : chip('now is fine', ''),
       el('p.field-hint', {
         text: 'Every hour costed for this road and this vehicle. Taller means dirtier — '
-          + 'traffic burns fuel, and an electric vehicle also tracks the grid.',
+          + 'sitting in traffic burns energy. For an electric car, when you charge is a separate choice, above.',
       }),
       el('div.dep-strip', { role: 'group', 'aria-label': 'Departure times' }, ...bars),
       sweep.worthWaiting

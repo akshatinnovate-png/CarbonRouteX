@@ -55,6 +55,7 @@ export function emptyWorkspace() {
       currency: '₹',
       preset: 'balanced',
       weights: null,
+      chargePolicy: 'smart', // when depot electric vehicles recharge
       layers: null,
     },
     /** PERSONAL mode state: one person, their vehicles, their last journey. */
@@ -64,6 +65,7 @@ export function emptyWorkspace() {
       origin: null,          // { lon, lat, label, short }
       destination: null,
       departMinutes: null,   // null = leave now
+      chargeMinutes: 22 * 60, // when an electric car is plugged in
       optionKey: 'BALANCED',
       history: [],           // recent journeys, newest first
     },
@@ -157,5 +159,9 @@ export function importWorkspace(text) {
     ...parsed,
     settings: { ...base.settings, ...(parsed.settings || {}) },
     counters: { ...base.counters, ...(parsed.counters || {}) },
+    personal: { ...base.personal, ...(parsed.personal || {}) },
+    depots: Array.isArray(parsed.depots) ? parsed.depots : [],
+    vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : [],
+    orders: Array.isArray(parsed.orders) ? parsed.orders : [],
   };
 }

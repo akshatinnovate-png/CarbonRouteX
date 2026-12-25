@@ -32,36 +32,44 @@ export const APP = {
  *  - refuelMinutes   : time off the road for one fill or charge. Range is not
  *                      a wall — filling stations exist — so this is what a long
  *                      haul actually costs you: time, not impossibility.
+ *  - chargerKw       : depot charger power (electric only)
+ *  - idlePerHr       : energy units burned per hour with the engine/cabin on
+ *  - evTwin / dieselTwin : the like-for-like class used in EV comparisons
  */
 export const VEHICLE_TYPES = {
   ev_van: {
     key: 'ev_van', label: 'e-Van', energyType: 'bev', capacityKg: 900,
     consumption: 21.5, unit: 'kWh/100km', loadSensitivity: 0.30, rangeKm: 240,
-    refuelMinutes: 45, // DC fast charge to ~80%
+    refuelMinutes: 45, // DC fast charge, 10% to 80%
+    chargerKw: 7.4, idlePerHr: 0.6, dieselTwin: 'diesel_van',
     costPerKm: 4.1, driverCostPerHr: 210, maxSpeed: 95, icon: 'van',
   },
   ev_truck: {
     key: 'ev_truck', label: 'e-Truck', energyType: 'bev', capacityKg: 4200,
     consumption: 78, unit: 'kWh/100km', loadSensitivity: 0.38, rangeKm: 210,
-    refuelMinutes: 65, // high-power charge to ~80%
+    refuelMinutes: 65, // high-power charge, 10% to 80%
+    chargerKw: 30, idlePerHr: 1.2, dieselTwin: 'diesel_truck',
     costPerKm: 9.4, driverCostPerHr: 280, maxSpeed: 85, icon: 'truck',
   },
   diesel_truck: {
     key: 'diesel_truck', label: 'Diesel Truck', energyType: 'diesel', capacityKg: 7500,
     consumption: 28.5, unit: 'L/100km', loadSensitivity: 0.42, rangeKm: 620,
     refuelMinutes: 25, // pump, payment, walk-round
+    idlePerHr: 2.4, evTwin: 'ev_truck',
     costPerKm: 7.2, driverCostPerHr: 280, maxSpeed: 90, icon: 'truck',
   },
   diesel_van: {
     key: 'diesel_van', label: 'Diesel Van', energyType: 'diesel', capacityKg: 1400,
     consumption: 11.2, unit: 'L/100km', loadSensitivity: 0.33, rangeKm: 540,
     refuelMinutes: 15, // pump and payment
+    idlePerHr: 0.9, evTwin: 'ev_van',
     costPerKm: 4.6, driverCostPerHr: 210, maxSpeed: 100, icon: 'van',
   },
   cng_truck: {
     key: 'cng_truck', label: 'CNG Truck', energyType: 'cng', capacityKg: 5200,
     consumption: 32.0, unit: 'kg/100km', loadSensitivity: 0.40, rangeKm: 380,
     refuelMinutes: 25, // CNG fill is slower than diesel
+    idlePerHr: 2.2, evTwin: 'ev_truck',
     costPerKm: 6.4, driverCostPerHr: 280, maxSpeed: 85, icon: 'truck',
   },
 };
@@ -76,8 +84,8 @@ export const VEHICLE_TYPES = {
  * These are ordinary road vehicles, not fleet assets: no payload, no depot, no
  * duty cycle. Consumption figures are per 100 km at a typical urban-mixed
  * speed, and the emissions maths is the same well-to-wheel model the fleet
- * uses — an electric car's CO2e still depends on the grid at the hour you
- * drive, because that is true.
+ * uses — an electric car's CO2e depends on the grid at the hour you CHARGE it,
+ * not the hour you drive it.
  */
 export const PERSONAL_VEHICLES = {
   CAR: {
@@ -131,32 +139,104 @@ export const PERSONAL_OPTIONS = [
 /* Energy & emissions factors                                          */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Where every factor comes from. `status` is one of:
+ *   published  — a figure from the named document
+ *   reported   — a figure from press coverage of an official order
+ *   assumption — our own engineering estimate, open to challenge
+ * The same table is rendered in the app (Electric tab) and in docs/EVIDENCE.md.
+ */
+export const SOURCES = [
+  { key: 'grid', label: 'Indian grid, annual average', value: '0.675 kg CO₂/kWh', status: 'published',
+    source: 'CEA CO₂ Baseline Database v22.0 (Aug 2026), FY 2025-26 weighted average',
+    url: 'https://cea.nic.in/cdm-co2-baseline-database/' },
+  { key: 'swing', label: 'Dirtiest vs cleanest hour', value: '19% gap', status: 'published',
+    source: 'CSEP, Moving to a Cleaner Future (Jan 2025). The size of the gap is theirs; the hour-by-hour shape is our assumption',
+    url: 'https://csep.org/wp-content/uploads/2025/01/Moving-to-a-Cleaner-Future-Is-Indias-Electricity-Grid-on-Track-PPT-style-research-output_19.01.2025.pdf' },
+  { key: 'td', label: 'Lost in power lines', value: '16.64%', status: 'published',
+    source: 'Ministry of Power, Lok Sabha answer: 3.55% transmission + 13.09% distribution, FY 2023-24',
+    url: 'https://sundayguardianlive.com/news/indias-power-sector-bleeds-loses-1664-energy-136604/' },
+  { key: 'charger', label: 'Lost while charging', value: '10%', status: 'assumption',
+    source: 'Between ADAC wallbox tests (5–7%) and slow socket charging (13–24%)',
+    url: 'https://insideevs.com/features/711659/ev-charger-efficiency-losses/' },
+  { key: 'diesel', label: 'Diesel, well-to-wheel', value: '3.24 kg CO₂e/L', status: 'published',
+    source: 'EN 16258:2012', url: 'https://www.mdpi.com/2076-3417/16/12/5820' },
+  { key: 'petrol', label: 'Petrol, well-to-wheel', value: '2.88 kg CO₂e/L', status: 'published',
+    source: 'EN 16258:2012', url: 'https://www.duoinlog.eu/wp-content/uploads/2014/02/Guide-Allocation-of-CO2-emissions.pdf' },
+  { key: 'cng', label: 'CNG, well-to-wheel', value: '2.98 kg CO₂e/kg', status: 'assumption',
+    source: 'Not yet traced to a primary source', url: null },
+  { key: 'tariff', label: 'EV charging tariff', value: '₹7.00 (09–16 h), ₹8.70 otherwise', status: 'reported',
+    source: 'JSERC order for JBVNL from 1 April 2026. Other suppliers in the city may differ',
+    url: 'https://thejharkhandstory.co.in/jharkhand-power-tariff-hiked-by-6-12-domestic-users-to-pay-55-paise-more/' },
+  { key: 'dieselPrice', label: 'Diesel price', value: '₹101.31/L', status: 'reported',
+    source: 'Jamshedpur, 21 October 2026', url: 'https://www.mypetrolprice.com/220/Diesel-price-in-Jamshedpur' },
+  { key: 'vehicles', label: 'Vehicle consumption, wages, upkeep', value: 'see Fleet', status: 'assumption',
+    source: 'Typical figures for each class, not measured on your vehicles', url: null },
+];
+
+/** Grid shape: relative demand for fossil plant by hour. Shape only — it is
+ *  rescaled below so its mean and its swing match the published figures. */
+const GRID_SHAPE = [
+  0.78, 0.78, 0.77, 0.77, 0.76, 0.74, 0.68, 0.60, 0.52, 0.45, 0.40, 0.37,
+  0.36, 0.37, 0.41, 0.48, 0.58, 0.70, 0.82, 0.86, 0.85, 0.83, 0.81, 0.79,
+];
+
+export const GRID = {
+  average: 0.675,        // kg CO2 per kWh leaving the power stations
+  hourlyGap: 0.19,       // (dirtiest hour − cleanest hour) / dirtiest hour
+  lineLoss: 0.1664,      // generated but never reaches the meter
+  chargerLoss: 0.10,     // drawn from the meter but never reaches the battery
+};
+
+/** Rescale the shape to a given mean and swing. Exported for sensitivity runs. */
+export function gridCurve({ average = GRID.average, hourlyGap = GRID.hourlyGap } = {}) {
+  const mean = GRID_SHAPE.reduce((a, b) => a + b, 0) / 24;
+  const hi = Math.max(...GRID_SHAPE) / mean - 1;
+  const lo = Math.min(...GRID_SHAPE) / mean - 1;
+  // Solve (hi' − lo') / hi' = gap for the amplitude k in 1 + k·(shape − 1).
+  const k = hourlyGap / ((hi - lo) - hourlyGap * hi);
+  return GRID_SHAPE.map((v) => average * (1 + k * (v / mean - 1)));
+}
+
 export const ENERGY = {
-  // Well-to-wheel CO2e intensity per unit of energy carrier.
+  // Well-to-wheel CO2e per unit of energy carrier. See SOURCES.
   co2ePerUnit: {
-    diesel: 3.17,  // kg CO2e per litre (combustion + upstream)
-    petrol: 2.86,  // kg CO2e per litre (combustion + upstream)
+    diesel: 3.24,  // kg CO2e per litre
+    petrol: 2.88,  // kg CO2e per litre
     human: 0,      // a bicycle has no tailpipe and no fuel chain to account for
     cng: 2.98,     // kg CO2e per kg
-    bev: 0.71,     // kg CO2e per kWh — grid intensity, see gridIntensity below
   },
-  // Price per unit of energy carrier.
-  pricePerUnit: { diesel: 94.5, cng: 78.0, bev: 9.8, petrol: 106.0, human: 0 },
+  // Price per unit of energy carrier. Electricity is priced by the hour below.
+  pricePerUnit: { diesel: 101.31, cng: 89.58, petrol: 106.19, human: 0 },
+  /** Metered price of electricity, ₹/kWh. */
+  tariff: { solar: 7.00, other: 8.70, solarFrom: 9, solarTo: 16, publicFast: 18 },
   unitLabel: { diesel: 'L', cng: 'kg', bev: 'kWh', petrol: 'L', human: '' },
-  /**
-   * Grid carbon intensity by hour-of-day (kg CO2e / kWh). Solar-heavy midday.
-   * Used only for BEV vehicles — this is what makes "when you drive" matter.
-   */
-  gridIntensity: [
-    0.78, 0.78, 0.77, 0.77, 0.76, 0.74, 0.68, 0.60, 0.52, 0.45, 0.40, 0.37,
-    0.36, 0.37, 0.41, 0.48, 0.58, 0.70, 0.82, 0.86, 0.85, 0.83, 0.81, 0.79,
-  ],
-  /**
-   * Speed-consumption curve. Real vehicles are most efficient near 60 km/h;
-   * stop-and-go and high-speed drag both cost more. Returns a multiplier.
-   */
+  /** kg CO2 per kWh at the power station, by hour of day. */
+  gridIntensity: gridCurve(),
+  /** Combustion engines are most efficient near 60 km/h. */
   optimalSpeed: 62,
-  idlePenaltyPerStop: 0.018, // fraction of an hour of idling per stop
+  /** Electric drivetrains are not: with no idling and regenerative braking the
+   *  best speed is far lower, and drag takes over sooner. */
+  optimalSpeedBev: 40,
+  /** Share of a stop during which the engine or cabin load is left running. */
+  idleShare: 0.25,
+};
+
+/**
+ * When a depot-based electric vehicle recharges.
+ *   smart    — the cleanest slot that fits while it is parked
+ *   overnight— a fixed 22:00 start
+ *   return   — plugged in the moment it is back
+ * A vehicle that is out on the road cannot charge, whatever the policy says.
+ */
+export const CHARGING = {
+  policies: [
+    { key: 'smart', label: 'Cleanest slot while parked' },
+    { key: 'overnight', label: 'Overnight, from 22:00' },
+    { key: 'return', label: 'As soon as it returns' },
+  ],
+  default: 'smart',
+  overnightStart: 22 * 60,
 };
 
 /* ------------------------------------------------------------------ */
@@ -179,17 +259,22 @@ export const PRESETS = {
 };
 
 export const OPTIMIZER = {
-  // Simulated-annealing local search budget.
-  maxIterations: 9000,
-  timeSliceMs: 12,          // work per animation frame — keeps UI at 60fps
-  startTemp: 1.0,
-  endTemp: 0.0035,
-  restarts: 2,
+  maxIterations: 12000,     // annealing steps
+  restarts: 1,
+  timeSliceMs: 12,          // work per animation frame — keeps the UI fluid
+  // Temperatures are fractions of the starting score, so the search behaves
+  // the same for a 5-stop round and a 1,300 km haul. Tuned in bench/.
+  startTemp: 0.01,
+  endTemp: 0.00005,
+  ruinShare: 0.8,           // share of moves that tear out and rebuild a cluster
   serviceMinutesPerStop: 6,
   serviceMinutesPerKg: 0.0016,   // extra dock-loading minutes per kg
   depotLoadMinutes: 12,
-  lateMinutePenalty: 4.2,   // objective units per minute late (soft constraint)
-  unservedPenalty: 900,     // objective units for dropping an order
+  lateMinutePenalty: 4.2,   // per late minute, as a share of baseline fleet time
+  // Both are in units of "one whole baseline plan", so no saving in time, cost
+  // or carbon can ever pay for dropping a delivery or breaking a hard limit.
+  unservedPenalty: 5,
+  hardPenalty: 10,
   paretoSamples: 22,        // weight vectors sampled for the frontier
 };
 

@@ -29,6 +29,7 @@ export function analyticsPage(store, map) {
     mount(root, page('Analytics', 'Baseline versus optimised, measured under identical conditions.',
       el('div.stack', null,
         summary(plan),
+        store.conventional && store.baseline ? decomposition(store.baseline, store.conventional, plan) : null,
         cf ? counterfactual(cf, store.baseline, plan) : null,
         routeLedger(plan))));
   });
@@ -42,6 +43,44 @@ export function analyticsPage(store, map) {
       statTile('Operating cost', money(m.cost), { tone: 'amber' }),
       statTile('On-time rate', pct(m.onTimeRate, 1), { tone: m.onTimeRate < 1 ? 'amber' : 'green' }),
       statTile('Utilisation', pct(m.utilization, 0)));
+  }
+
+  /**
+   * Any decent routing tool beats dispatching by hand. This splits the saving
+   * into that part and the part that comes from weighing carbon at all.
+   */
+  function decomposition(naive, cheap, plan) {
+    const rows = [
+      { name: 'Dispatch by hand', note: 'Booking order, least-loaded vehicle', p: naive },
+      { name: 'Cost-only optimiser', note: 'Same solver, carbon weight zero', p: cheap },
+      { name: 'CarbonRoute', note: 'Your weights', p: plan },
+    ];
+    const change = (a, b) => (a > 0 ? signedPct(b / a - 1, 1) : '—');
+    const extra = 1 - plan.metrics.co2 / Math.max(cheap.metrics.co2, 1e-9);
+    const price = plan.metrics.cost / Math.max(cheap.metrics.cost, 1) - 1;
+    const same = [naive, cheap, plan].every((p) => p.metrics.stops === plan.metrics.stops);
+    return card('Where the saving comes from', el('span.eyebrow', { text: 'THREE PLANS, SAME DAY' }),
+      el('div.stack-sm', null,
+        dataTable(rows, [
+          { key: 'n', label: 'Plan', name: true, render: (r) => el('span', null, el('strong', { text: r.name }), el('small', { text: ` ${r.note}` })) },
+          { key: 's', label: 'Delivered', right: true, get: (r) => num(r.p.metrics.stops) },
+          { key: 'k', label: 'Distance', right: true, get: (r) => fkm(r.p.metrics.km, 0) },
+          { key: 'c', label: 'CO₂e', right: true, get: (r) => fkg(r.p.metrics.co2, 1) },
+          { key: 'cc', label: 'vs by hand', right: true, get: (r) => (r.p === naive ? '—' : change(naive.metrics.co2, r.p.metrics.co2)) },
+          { key: 'm', label: 'Cost', right: true, get: (r) => money(r.p.metrics.cost) },
+          { key: 'l', label: 'Late', right: true, get: (r) => num(r.p.metrics.lateOrders) },
+        ], { caption: 'Naive, cost-only and carbon-aware plans' }),
+        el('p', {
+          text: Math.abs(extra) < 0.005
+            ? 'On this day the cheapest plan is also the cleanest: weighing carbon changes nothing, and we would rather say so.'
+            : `Weighing carbon ${extra > 0 ? 'saves a further' : 'costs an extra'} ${pct(Math.abs(extra), 1)} of CO₂e over a cost-only optimiser, `
+              + `for ${price >= 0 ? pct(price, 1) + ' more' : pct(-price, 1) + ' less'} money.`,
+        }),
+        el('p.basis', {
+          text: `${same ? '' : 'The plans deliver different numbers of orders, so totals are not directly comparable. '}`
+            + 'Dispatching by hand is a deliberately simple stand-in, not a measurement of any real company. '
+            + 'The cost-only row is the fair opponent.',
+        })));
   }
 
   function counterfactual(cf, baseline, plan) {

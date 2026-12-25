@@ -21,8 +21,16 @@ import { ENERGY, VEHICLE_TYPES } from '../config.js';
 import { clamp } from '../util/math.js';
 
 /** U-shaped specific-consumption curve, normalised to 1.0 at the optimum. */
-export function speedFactor(speedKmh) {
+export function speedFactor(speedKmh, energyType = 'diesel') {
   const v = clamp(speedKmh, 4, 130);
+  if (energyType === 'bev') {
+    // No idling and regenerative braking flatten the slow side of the curve.
+    // What is left is the cabin and electronics load, spread over fewer km.
+    const best = ENERGY.optimalSpeedBev;
+    if (v >= best) return 1 + 0.35 * ((v - best) / best) ** 2;
+    const slow = (best - v) / best;
+    return 1 + 0.40 * slow * slow + 0.10 * slow;
+  }
   const opt = ENERGY.optimalSpeed;
   if (v >= opt) {
     // Aerodynamic drag dominates: grows with the square of the overspeed.
@@ -53,7 +61,7 @@ export function edgeEnergy(vehicleType, edge, speedKmh, payloadFraction) {
   const regen = type.energyType === 'bev' ? 0.62 : 0.18;
   const f = {
     load: loadFactor(type, payloadFraction),
-    speed: speedFactor(speedKmh),
+    speed: speedFactor(speedKmh, type.energyType),
     grade: gradeFactor(edge.grade, regen),
   };
   const base = (type.consumption / 100) * edge.lengthKm;
@@ -63,15 +71,7 @@ export function edgeEnergy(vehicleType, edge, speedKmh, payloadFraction) {
 /** Energy burnt while stationary at a stop (engine idling / HVAC / liftgate). */
 export function stopEnergy(vehicleType, minutes) {
   const type = typeof vehicleType === 'string' ? VEHICLE_TYPES[vehicleType] : vehicleType;
-  // BEVs have essentially no idle burn; combustion vehicles do.
-  const idleRate = type.energyType === 'bev' ? 0.9 : 2.4; // units per hour
-  return (minutes / 60) * idleRate * ENERGY.idlePenaltyPerStop * 60;
-}
-
-/** Cost of the energy itself. */
-export function energyCost(vehicleType, units) {
-  const type = typeof vehicleType === 'string' ? VEHICLE_TYPES[vehicleType] : vehicleType;
-  return units * ENERGY.pricePerUnit[type.energyType];
+  return (minutes / 60) * (type.idlePerHr ?? 0) * ENERGY.idleShare;
 }
 
 /** Remaining range in km at the current state of charge/fuel, empty-ish load. */

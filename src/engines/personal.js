@@ -17,7 +17,7 @@
 import { APP, ENERGY, PERSONAL_VEHICLES, PERSONAL_OPTIONS } from '../config.js';
 import { speedFactor } from './energy.js';
 import { congestionAt } from './traffic.js';
-import { intensityAt } from './emissions.js';
+import { intensityAt, priceAt, cleanestHour } from './emissions.js';
 import { clamp } from '../util/math.js';
 
 /**
@@ -26,7 +26,7 @@ import { clamp } from '../util/math.js';
  * @param {{id:string, km:number, minutes:number, points:object[], estimated:boolean}} alt
  * @param {{vehicleKey:string, departMinutes:number, consumption?:number}} opts
  */
-export function evaluateTrip(alt, { vehicleKey = 'CAR', departMinutes = 9 * 60, consumption } = {}) {
+export function evaluateTrip(alt, { vehicleKey = 'CAR', departMinutes = 9 * 60, chargeMinutes = 22 * 60, consumption } = {}) {
   const type = PERSONAL_VEHICLES[vehicleKey] || PERSONAL_VEHICLES.CAR;
   // The public routing service models a car in free-flow. A bicycle covers the
   // same roads far more slowly, and a motorcycle marginally faster in traffic,
@@ -43,16 +43,15 @@ export function evaluateTrip(alt, { vehicleKey = 'CAR', departMinutes = 9 * 60, 
   const speedKmh = minutes > 0 ? (km / (minutes / 60)) : 0;
 
   const rate = Number.isFinite(consumption) ? consumption : type.consumption;
-  const sf = type.energyType === 'human' ? 1 : speedFactor(speedKmh);
+  const sf = type.energyType === 'human' ? 1 : speedFactor(speedKmh, type.energyType);
   const units = (rate / 100) * km * sf;
 
-  // A journey that crosses hours is charged at the grid intensity of its
-  // midpoint, which matters for an electric car and for nothing else.
-  const midMinutes = departMinutes + minutes / 2;
-  const intensity = intensityAt(type.energyType, midMinutes);
+  // An electric car runs on power made when it was plugged in, not while it is
+  // moving, so the charging hour sets both its carbon and its price.
+  const intensity = intensityAt(type.energyType, chargeMinutes);
   const co2 = units * intensity;
 
-  const energyCost = units * (ENERGY.pricePerUnit[type.energyType] ?? 0);
+  const energyCost = units * priceAt(type.energyType, chargeMinutes);
   const runningCost = km * (type.costPerKm || 0);
 
   return {
@@ -66,6 +65,7 @@ export function evaluateTrip(alt, { vehicleKey = 'CAR', departMinutes = 9 * 60, 
     minutes,
     arriveMinutes: departMinutes + minutes,
     speedKmh,
+    chargeMinutes,
     congestion,
     freeFlowMinutes: base,
     units,
@@ -164,25 +164,24 @@ export function buildTripOptions(alternatives, opts = {}) {
 /**
  * What this journey costs at every departure time over the next half-day.
  *
- * Both levers move: traffic changes how long the drive takes and therefore how
- * much energy it burns, and for an electric vehicle the grid's carbon
- * intensity changes what that energy is worth. The explanation layer could
- * already say "noon would be cleaner"; this is what makes that actionable
- * instead of merely true.
+ * Traffic is the lever here: it changes how long the drive takes and therefore
+ * how much energy it burns. The grid is not. An electric car's battery was
+ * filled earlier, so leaving at noon does not make its electricity any cleaner;
+ * charging at noon does, and that choice is offered separately.
  *
  * @param {object} road         one evaluated road (or a raw alternative)
  * @param {object} opts         the same options `evaluateTrip` takes
  * @param {number} opts.hours   how far ahead to look
  */
 export function departureSweep(road, {
-  vehicleKey = 'CAR', fromMinutes = 9 * 60, hours = 12, stepMinutes = 60, consumption,
+  vehicleKey = 'CAR', fromMinutes = 9 * 60, hours = 12, stepMinutes = 60, chargeMinutes, consumption,
 } = {}) {
   if (!road) return { slots: [], best: null, now: null };
 
   const slots = [];
   for (let i = 0; i <= hours; i++) {
     const departMinutes = fromMinutes + i * stepMinutes;
-    const t = evaluateTrip(road, { vehicleKey, departMinutes, consumption });
+    const t = evaluateTrip(road, { vehicleKey, departMinutes, chargeMinutes, consumption });
     slots.push({
       departMinutes,
       offsetHours: (departMinutes - fromMinutes) / 60,
@@ -355,13 +354,16 @@ export function explainTrip(option, set) {
   }
 
   if (type.energyType === 'bev') {
-    const cleanest = cleanestNearby(t.arriveMinutes);
+    const cleanest = cleanestHour();
+    const near = t.intensity <= cleanest.intensity * 1.05;
+    const at = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:00`;
     out.push({
-      sign: t.intensity <= cleanest.intensity * 1.08 ? '+' : '-',
-      label: `Grid at ${t.intensity.toFixed(2)} kg CO₂e/kWh`,
-      detail: t.intensity <= cleanest.intensity * 1.08
-        ? 'You are charging into a relatively clean part of the day.'
-        : `Charging around ${String(cleanest.hour).padStart(2, '0')}:00 would be roughly ${Math.round((1 - cleanest.intensity / t.intensity) * 100)}% cleaner for the same distance.`,
+      sign: near ? '+' : '-',
+      label: `Charged at ${at(t.chargeMinutes)}: ${t.intensity.toFixed(2)} kg CO₂e/kWh`,
+      detail: near
+        ? 'That is close to the cleanest hour of the day. Line and charger losses are included.'
+        : `Plugging in around ${at(cleanest.hour * 60)} would cut this trip's CO₂e by about `
+          + `${Math.round((1 - cleanest.intensity / t.intensity) * 100)}%. Line and charger losses are included.`,
     });
   }
 
@@ -373,16 +375,6 @@ export function explainTrip(option, set) {
     });
   }
   return out;
-}
-
-function cleanestNearby(minutes) {
-  const from = Math.max(0, Math.floor(minutes / 60) - 6);
-  let hour = from, intensity = Infinity;
-  for (let h = from; h <= from + 12; h++) {
-    const v = ENERGY.gridIntensity[((h % 24) + 24) % 24];
-    if (v < intensity) { intensity = v; hour = ((h % 24) + 24) % 24; }
-  }
-  return { hour, intensity };
 }
 
 export const personalVehicle = (key) => PERSONAL_VEHICLES[key] || PERSONAL_VEHICLES.CAR;
