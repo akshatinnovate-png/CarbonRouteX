@@ -70,6 +70,7 @@ you break the world on purpose, and re-solves.
 | **Carbon intelligence** | Emissions across eight dimensions, causally attributed, split into baseline, traffic, load and idling. |
 | **Electric fleet** | A charging sheet, each round against its diesel twin, which vehicle to electrify next, and a source for every figure. |
 | **EV Switch Report** | Which fuel vehicle to replace, which to keep, how long it takes to earn back with interest, and the most an EV is worth paying for. Printable. |
+| **2-minute check** | `check.html`: four questions, no orders to enter, in English and Hindi. Uses the owner's own fuel bill. |
 | **Three plans, not two** | By hand, cost-only optimiser, CarbonRoute. The middle one is the fair opponent. |
 
 ## Real map, real roads
@@ -597,7 +598,7 @@ them — the public instances are rate-limited and offer no uptime guarantee.
 
 ```bash
 node tests/engines.test.mjs     # 103 tests: every engine
-node tests/defence.test.mjs     # 43 tests: every flaw fixed for v3, and the EV Switch Report
+node tests/defence.test.mjs     # 49 tests: every flaw fixed for v3, the EV Switch Report and the 2-minute check
 node bench/exact.mjs            # the optimiser against every possible plan
 node bench/run.mjs              # against published problems
 node bench/value.mjs            # what weighing carbon is worth

@@ -13,6 +13,9 @@ import { finalisePlan, normaliseWeights, referenceFrom, scorePlan } from '../src
 import { comparePlans, explainCarbon } from '../src/engines/explain.js';
 import { againstDiesel, chargingSheet, electrifyNext } from '../src/engines/electric.js';
 import { STRESS, balanceLine, dayBill, defaultInputs, judge, money, paybackMonths, planSwitch, presentValue } from '../src/engines/switch.js';
+import { quickCheck } from '../src/engines/quickcheck.js';
+import { readLink, writeLink } from '../src/check.js';
+import { TEXT } from '../src/check-text.js';
 import { departureSweep, evaluateTrip } from '../src/engines/personal.js';
 import { speedFactor } from '../src/engines/energy.js';
 import { Store } from '../src/core/store.js';
@@ -403,6 +406,53 @@ suite('EV Switch Report', () => {
     assert((await verdicts('heavy')).every((v) => v === 'keep'), 'heavy goods: do not buy');
     assert((await verdicts('light')).includes('close'), 'light parcels: at the right price');
   }));
+});
+
+suite('The 2-minute check', () => {
+  const base = { km: 60, load: 500, fuelSpend: 14000, days: 26, carrier: 'diesel', years: 5, rate: 10, mode: 'new', ...defaultInputs('diesel_van') };
+  test('is close to the full report on the same van, and never rosier', () => quiet(async () => {
+    const s = await storeWith({ stops: 0, types: [] });
+    const pack = JSON.parse(readFileSync(new URL('../src/data/jamshedpur.json', import.meta.url)));
+    s.workspace = demoWorkspace(pack, 'light');
+    s.reindex(); s.ctx.depots = s.depots; s.osrm.usePack(pack);
+    for (const o of (await s.makeSwitchReport()).options) {
+      const slow = judge(o, base);
+      const quick = quickCheck({ ...base, km: o.round.km, load: o.round.capacityUsedKg, fuelSpend: slow.parts.fuel * 26 });
+      console.log(`    ${o.vehicle.callsign}: full ₹${slow.perMonth.toFixed(0)}, quick ₹${quick.perMonth.toFixed(0)} a month`);
+      equal(quick.stops, o.ev.refuelStops);
+      // Close, and if anything stricter: a short form must not oversell.
+      atMost(Math.abs(quick.perMonth / slow.perMonth - 1), 0.10);
+      atMost(quick.perMonth, slow.perMonth * 1.02);
+    }
+  }));
+  test('more fuel burnt never makes the EV look worse', () => {
+    let last = -Infinity;
+    for (let f = 2000; f <= 60000; f += 2000) { const r = quickCheck({ ...base, fuelSpend: f }); greater(r.net, last); last = r.net; }
+  });
+  test('too heavy is a no at any price', () => {
+    equal(quickCheck({ ...base, load: 1001, evPrice: 1000 }).verdict, 'cannot');
+    assert(quickCheck({ ...base, load: 1000 }).verdict !== 'cannot');
+  });
+  test('a mistyped fuel bill is questioned', () => {
+    assert(quickCheck({ ...base, fuelSpend: 1400 }).oddMileage && !quickCheck(base).oddMileage);
+  });
+  test('a shared link gives back the same answers and ignores nonsense', () => {
+    const a = { ...readLink(''), km: 72, load: 640, fuelSpend: 15500, lang: 'hi', carrier: 'cng', mode: 'replace', resale: 250000 };
+    equal(JSON.stringify(readLink(`#${writeLink(a)}`)), JSON.stringify(a));
+    const bad = readLink('#km=-5&load=abc&days=99&lang=xx&carrier=__proto__&toString=1&rate=Infinity');
+    equal(JSON.stringify(bad), JSON.stringify(readLink('')));
+  });
+  test('both languages say everything, for every answer', () => {
+    const keys = (o) => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? keys(v).map((x) => `${k}.${x}`) : [k]));
+    equal(keys(TEXT.en).join(), keys(TEXT.hi).join());
+    const seen = new Set();
+    for (const x of [{ load: 1200 }, { km: 10, fuelSpend: 2500 }, { evPrice: 700000 }, { km: 100, fuelSpend: 26000 }]) {
+      const a = { ...base, ...x }, r = quickCheck(a);
+      seen.add(r.verdict);
+      for (const l of ['en', 'hi']) { const s = TEXT[l].answer(r, a); assert(s.title && !/undefined|NaN|Infinity/.test(s.title + s.text)); }
+    }
+    equal([...seen].sort().join(), 'cannot,close,keep,switch');
+  });
 });
 
 assert(OPTIMIZER.unservedPenalty > 1, 'config');

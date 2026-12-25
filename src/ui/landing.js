@@ -95,6 +95,7 @@ export function initLanding(store, { onChoose } = {}) {
                 }
               },
             }),
+            el('a.landing-link', { href: 'check.html', text: 'Will an EV pay? 2-minute check' }),
             el('a.landing-link', {
               href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener',
               text: 'Built on open map data',

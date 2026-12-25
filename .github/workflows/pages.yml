@@ -53,7 +53,7 @@ jobs:
       - name: Stage the site
         run: |
           mkdir -p _site
-          cp -r index.html src styles _site/
+          cp -r index.html check.html src styles _site/
           cp README.md _site/ 2>/dev/null || true
           # Pages runs Jekyll over the artifact unless told otherwise, and
           # Jekyll silently drops files and folders beginning with an
