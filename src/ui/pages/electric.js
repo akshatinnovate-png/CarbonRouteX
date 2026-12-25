@@ -140,7 +140,7 @@ export function electricPage(store) {
             ? el('span', null, chip(!r.blockers.length ? 'Not cleaner yet' : r.feasible ? 'With limits' : 'No', r.feasible ? 'amber' : 'red'), el('small', { text: ` ${r.blockers.join('; ')}` }))
             : chip('Yes', 'green')) },
         ], { caption: 'Electrification ranking' }),
-        el('p.basis', { text: 'Each round is re-costed with an electric vehicle of the matching class, starting full. Savings are for this one day of work.' })));
+        el('p.basis', { text: 'Each round is re-costed with an electric vehicle of the matching class, starting full. Savings are for this one day of work and leave out what the vehicle costs: the EV Switch page adds that.' })));
   }
 
   function evidence() {

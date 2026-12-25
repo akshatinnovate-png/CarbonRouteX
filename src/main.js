@@ -33,9 +33,11 @@ import { icon } from './ui/icons.js';
 async function boot() {
   initToasts();
 
-  // A link ending in ?demo goes straight to the Jamshedpur demo day.
-  if (new URLSearchParams(location.search).has('demo')) {
-    try { await startDemo(); return; } catch (err) { console.warn('Demo unavailable:', err.message); }
+  // A link ending in ?demo goes straight to the Jamshedpur demo day, and
+  // ?demo=light#switch straight to the light day's EV Switch Report.
+  const demo = new URLSearchParams(location.search).get('demo');
+  if (demo !== null) {
+    try { await startDemo(demo === 'light' ? 'light' : 'heavy', { stay: true }); return; } catch (err) { console.warn('Demo unavailable:', err.message); }
   }
 
   try {

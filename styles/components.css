@@ -904,3 +904,37 @@ input[type="time"].input { font-family: var(--font-mono); }
 /* In a narrow rail a stat tile gets two lines, not a broken word. */
 .stat-value { flex-wrap: wrap; row-gap: 0; }
 .stat-value small { white-space: nowrap; }
+
+/* ---------------------------------------------------- EV Switch Report */
+
+.switch-answer {
+  padding: var(--sp-6); border-radius: var(--r-md);
+  border: 1px solid var(--line); border-left: 6px solid var(--teal);
+  background: var(--surface); box-shadow: var(--shadow-1);
+}
+.switch-answer h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; color: var(--ink); }
+.switch-answer > p { margin: 8px 0 var(--sp-4); max-width: 74ch; font-size: 14.5px; line-height: 1.6; color: var(--text-dim); }
+.switch-answer > p:last-child { margin-bottom: 0; }
+.switch-answer[data-tone="green"] { border-left-color: var(--success); }
+.switch-answer[data-tone="amber"] { border-left-color: var(--gold); }
+.switch-answer[data-tone="red"] { border-left-color: var(--danger); }
+.switch-page .tile-row { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.switch-demo { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+.switch-demo p { margin: 0; font-size: 12px; color: var(--muted); }
+.switch-type { margin: 0 0 var(--sp-2); font-size: 13px; font-weight: 600; color: var(--ink); }
+.switch-why { display: block; min-width: 260px; max-width: 46ch; white-space: normal; line-height: 1.5; }
+.switch-note { margin: 0; padding: 10px 14px; border-radius: var(--r-md); background: var(--gold-wash); border: 1px solid var(--gold-soft); color: var(--gold-deep); font-size: 13px; }
+.switch-limits { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--text-dim); }
+
+/* Any page can be printed. The app frame goes; the page flows onto paper. */
+@media print {
+  @page { margin: 12mm; }
+  html, body, #app, .pages { display: block; height: auto; overflow: visible; background: #fff; }
+  #app > :not(.pages), .toast-stack, .page-actions, .no-print, .page-host[data-active="false"] { display: none !important; }
+  .page-host, .page-host#page-map { position: static; overflow: visible; }
+  .page-head, .page-body { padding-left: 0; padding-right: 0; }
+  .panel, .switch-answer, .stat-tile { box-shadow: none; break-inside: avoid; }
+  .table-wrap { overflow: visible; }
+  .switch-why { min-width: 0; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

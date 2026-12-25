@@ -10,7 +10,7 @@
 export const APP = {
   name: 'CarbonRoute',
   tagline: 'Logistics Intelligence',
-  version: '3.0.0',
+  version: '3.1.0',
   currency: '₹', // INR
   /** Where the map opens before the operator has chosen an operating region. */
   defaultRegion: { label: 'Hyderabad, India', lon: 78.4867, lat: 17.385, zoom: 11 },
@@ -27,7 +27,7 @@ export const APP = {
  *  - kwhPer100 / lPer100 : baseline consumption at reference speed, empty
  *  - loadSensitivity : extra fraction of consumption at 100% payload
  *  - rangeKm         : usable range on a full tank/charge
- *  - costPerKm       : maintenance + tyres + depreciation (excl. energy)
+ *  - costPerKm       : maintenance + tyres (excl. energy and purchase price)
  *  - driverCostPerHr : crew cost
  *  - refuelMinutes   : time off the road for one fill or charge. Range is not
  *                      a wall — filling stations exist — so this is what a long
@@ -188,6 +188,14 @@ export const SOURCES = [
     source: 'Tata T.7 Ultra, listed at 8–10 km/L', url: 'https://trucksbuses.com/trucks/cargo-truck/tata-ultra-t7/mileage' },
   { key: 'ctruck', label: 'CNG Truck', value: '10 kg/100 km, 3,700 kg', status: 'reported',
     source: 'Eicher Pro 2059XP CNG listings', url: 'https://trucks.cardekho.com/en/trucks/eicher/pro-2059xp-cng' },
+  { key: 'prices', label: 'Vehicle prices (EV Switch)', value: 'e-Van ₹11.3 lakh, Diesel Van ₹8.08 lakh', status: 'reported',
+    source: 'Middle of the ex-showroom ranges on listing sites, December 2026. We could not confirm them with a dealer. Type in a real quote',
+    url: 'https://www.91trucks.com/trucks/tata/ace-ev-1000' },
+  { key: 'truckPrices', label: 'Truck prices (EV Switch)', value: 'e-Truck ₹16.05 lakh, Diesel ₹16 lakh, CNG ₹17.91 lakh', status: 'reported',
+    source: 'Listing sites. The e-Truck looks low next to its diesel twin, so do not rely on it without a quote',
+    url: 'https://trucks.cardekho.com/en/trucks/tata/ultra-t-7-electric' },
+  { key: 'loan', label: 'Interest, resale and charger (EV Switch)', value: '10% a year, half the new price, ₹15,000 or ₹5 lakh', status: 'assumption',
+    source: 'Our starting figures. Every one can be changed on the EV Switch page', url: null },
   { key: 'curves', label: 'Effect of load, traffic and idling', value: 'see energy.js', status: 'assumption',
     source: 'Our own curves. They matter most to the diesel comparison, so each round also shows the mileage at which diesel would win', url: null },
   { key: 'wages', label: 'Wages and upkeep', value: '₹210–280 an hour, ₹4–7 a km', status: 'assumption',
@@ -259,6 +267,18 @@ export const CHARGING = {
   ],
   default: 'smart',
   overnightStart: 22 * 60,
+};
+
+/**
+ * EV Switch Report. Prices are the middle of the ranges on listing sites and
+ * are only a starting point: the page asks for a real quote.
+ */
+export const SWITCH = {
+  price: { ev_van: 1130000, diesel_van: 808000, ev_truck: 1605000, diesel_truck: 1600000, cng_truck: 1791000 },
+  charger: { ev_van: 15000, ev_truck: 500000 },
+  resaleShare: 0.5,       // a working vehicle, as a share of a new one
+  days: 26, years: 5, rate: 10,
+  iterations: 6000, tries: 2,
 };
 
 /* ------------------------------------------------------------------ */

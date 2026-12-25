@@ -23,7 +23,7 @@ any time from Settings:
 | **The question** | Which road should I take? | How should the whole network run today? |
 | **Scope** | One person, one vehicle, one journey | Many vehicles, many orders, many depots |
 | **You compare** | Fastest · Lowest cost · Lowest emissions · Balanced | A Pareto frontier across five objectives |
-| **Tabs** | Journey, Garage, Settings | Map, Optimise, Simulation, Depots, Fleet, Orders, Analytics, Carbon, Electric, Events, Settings |
+| **Tabs** | Journey, Garage, Settings | Map, Optimise, Simulation, Depots, Fleet, Orders, Analytics, Carbon, Electric, EV Switch, Events, Settings |
 
 The mode is a real fork, not a label: it changes the tab set, the optimiser that
 runs and the vocabulary. Both halves share the same physics — the same energy
@@ -69,6 +69,7 @@ you break the world on purpose, and re-solves.
 | **What-if engine** | Ask a hypothetical, measure it, and restore the world untouched. |
 | **Carbon intelligence** | Emissions across eight dimensions, causally attributed, split into baseline, traffic, load and idling. |
 | **Electric fleet** | A charging sheet, each round against its diesel twin, which vehicle to electrify next, and a source for every figure. |
+| **EV Switch Report** | Which fuel vehicle to replace, which to keep, how long it takes to earn back with interest, and the most an EV is worth paying for. Printable. |
 | **Three plans, not two** | By hand, cost-only optimiser, CarbonRoute. The middle one is the fair opponent. |
 
 ## Real map, real roads
@@ -260,6 +261,7 @@ and offering those tabs greyed out would be worse than not offering them.
 | **Analyse** | Analytics | Baseline vs optimised, plus the route ledger |
 | | Carbon | Emissions breakdown and causal attribution |
 | | Electric | Charging sheet, diesel comparison, what to electrify next, sources |
+| | EV Switch | A printable buying report: replace, wait or keep, with seven stress tests |
 | | Events | Operational timeline and the alert centre |
 | **System** | Settings | Basemap, routing endpoints, account, import/export |
 

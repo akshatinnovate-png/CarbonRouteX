@@ -57,6 +57,7 @@ export function emptyWorkspace() {
       weights: null,
       chargePolicy: 'smart', // when depot electric vehicles recharge
       layers: null,
+      switchReport: null,    // the owner's own prices for the EV Switch Report
     },
     /** PERSONAL mode state: one person, their vehicles, their last journey. */
     personal: {

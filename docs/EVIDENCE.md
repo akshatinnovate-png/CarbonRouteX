@@ -78,6 +78,38 @@ us wrong. On the demo day that is about 18 to 19 km/L, against a modelled 10 to 
 *Limits: running emissions only. Making the vehicle and its battery is not
 counted, and neither is the purchase price.*
 
+## 3b. Does buying an EV pay? Often not
+
+Comparing one round in two vans (above) flatters the EV, because it only looks at
+rounds an EV already does well. The EV Switch Report asks the buying question.
+
+| Day | Best candidate | Its round | Saves a month | Earned back in | Most it is worth | Answer |
+| --- | --- | --- | --- | --- | --- | --- |
+| Heavy goods, 2 EVs already | VAN 03 | 105 km, 1,260 kg | ₹3,580 | 15.4 years | ₹9.61 lakh | Do not buy |
+| Light parcels, no EVs yet | VAN 04 | 147 km, 714 kg | ₹11,265 | 2.9 years | ₹13.23 lakh | Only at the right price |
+
+At the listing price of ₹11.3 lakh, the light day fails one stress test of seven.
+It passes all of them below ₹10.79 lakh.
+
+We also checked the two e-Vans the heavy day already has. Planned for lowest cost,
+that fleet costs ₹7,405 a day. An all-diesel fleet costs ₹7,402. **On that day the
+two EVs save no money at all.** What they save there is carbon.
+
+Load decides it. The diesel van takes 1,300 kg and the e-Van 1,000 kg. On the
+heavy day the vans are nearly full, so an e-Van pushes work onto other vehicles.
+
+How the report stays honest:
+
+- If the EV can do the round, nothing else in the plan moves. An earlier version
+  replanned the whole fleet for every swap, and its verdict on the truck changed
+  with how long the search ran. That version was thrown away.
+- "Switch" needs all seven stress tests to pass, one at a time.
+- Interest is counted. Resale value at the end is not.
+
+*Limits: one made-up day repeated for five years. Prices come from listing sites
+and were not confirmed with a dealer. Insurance, tax, subsidies and a new battery
+are left out. `node bench/switch.mjs` repeats this table.*
+
 ## 4. Charging time, not driving time
 
 An electric vehicle's carbon depends on when its battery is **filled**, not when

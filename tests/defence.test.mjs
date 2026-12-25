@@ -12,6 +12,7 @@ import { gridIntensityAt, intensityAt, lossMultiplier, planCharge, priceAt } fro
 import { finalisePlan, normaliseWeights, referenceFrom, scorePlan } from '../src/engines/plan.js';
 import { comparePlans, explainCarbon } from '../src/engines/explain.js';
 import { againstDiesel, chargingSheet, electrifyNext } from '../src/engines/electric.js';
+import { STRESS, balanceLine, dayBill, defaultInputs, judge, money, paybackMonths, planSwitch, presentValue } from '../src/engines/switch.js';
 import { departureSweep, evaluateTrip } from '../src/engines/personal.js';
 import { speedFactor } from '../src/engines/energy.js';
 import { Store } from '../src/core/store.js';
@@ -305,6 +306,102 @@ suite('The Jamshedpur demo day', () => {
       opponents.add(s.conventional.metrics.cost.toFixed(4));
     }
     equal(opponents.size, 1, 'the cost-only opponent does not depend on your weights');
+  }));
+});
+
+suite('EV Switch Report', () => {
+  const pack = JSON.parse(readFileSync(new URL('../src/data/jamshedpur.json', import.meta.url)));
+  const terms = { mode: 'new', days: 26, years: 5, rate: 10 };
+  const reportFor = async (day) => {
+    const s = await storeWith({ stops: 0, types: [] });
+    s.workspace = demoWorkspace(pack, day);
+    s.reindex(); s.ctx.depots = s.depots; s.osrm.usePack(pack);
+    return { s, report: await s.makeSwitchReport() };
+  };
+  const days = {};
+  const get = (day) => (days[day] ??= reportFor(day));
+  const small = async (types, kg, stops = 4) => {
+    const w = world({ seed: 5, stops, types });
+    for (const o of w.ctx.ordersById.values()) o.weightKg = kg;
+    w.engine.invalidate();
+    const ids = [...w.ctx.ordersById.keys()];
+    const plan = w.engine.buildPlan(new Map(types.map((_, i) => [`V${i}`, i ? [] : ids])), W);
+    return { w, plan, report: await planSwitch({
+      plan, matrix: w.engine.matrix, ctx: w.ctx, vehicles: [...w.ctx.vehiclesById.values()],
+      orders: [...w.ctx.ordersById.values()], weights: W, iterations: 300, tries: 1,
+    }) };
+  };
+
+  test('the day bill adds up to what the planner charged', () => quiet(async () => {
+    for (const day of ['heavy', 'light']) {
+      const { s, report } = await get(day);
+      const b = dayBill(s.plan);
+      close(b.fuel + b.electricity + b.upkeep + b.driver, s.plan.metrics.cost, 1e-6);
+      close(b.total, s.plan.metrics.cost, 1e-6);
+      for (const o of report.options) {
+        const p = money(o, { ...terms, ...defaultInputs(o.type) }).perDay;
+        close(p, o.base.bill.total - o.bill.total, 1e-6, `${o.vehicle.callsign} parts sum to the difference`);
+      }
+    }
+  }));
+  test('payback, present value and the balance line agree with each other', () => {
+    for (const [extra, perMonth, rate] of [[337000, 9000, 10], [100000, 5000, 0], [500000, 12000, 14]]) {
+      const n = paybackMonths(extra, perMonth, rate);
+      close(presentValue(perMonth, n, rate), extra, 1e-4);
+      const line = balanceLine({ extra, perMonth }, { years: 15, rate });
+      assert(line[Math.floor(n)].y <= 0 && line[Math.ceil(n)].y >= 0, 'the line crosses zero at the payback month');
+    }
+    equal(paybackMonths(1000, 0, 10), Infinity); equal(paybackMonths(1e6, 100, 10), Infinity); equal(paybackMonths(-5, 1, 10), 0);
+  });
+  test('at the highest price worth paying, nobody gains', () => quiet(async () => {
+    const { report } = await get('light');
+    for (const o of report.options) {
+      const inputs = { ...terms, ...defaultInputs(o.type) };
+      const { maxPrice, safePrice, fuelBreakEven } = judge(o, inputs);
+      close(money(o, { ...inputs, evPrice: maxPrice }).net, 0, 1e-3);
+      close(money(o, inputs, { fuel: fuelBreakEven }).net, 0, 1e-3);
+      equal(judge(o, { ...inputs, evPrice: safePrice - 1 }).verdict, 'switch');
+      assert(judge(o, { ...inputs, evPrice: safePrice + 100 }).verdict !== 'switch', 'safe price is a real limit');
+    }
+  }));
+  test('"Switch" is only said when every stress test passes', () => quiet(async () => {
+    const { report } = await get('light');
+    for (const evPrice of [600000, 900000, 1130000, 1500000]) {
+      for (const o of report.options) {
+        const j = judge(o, { ...terms, ...defaultInputs(o.type), evPrice });
+        equal(j.tests.length, STRESS.length);
+        if (j.verdict === 'switch') assert(j.net > 0 && j.tests.every((t) => t.net > 0));
+        if (j.verdict === 'keep') atMost(j.net, 0);
+      }
+    }
+  }));
+  test('when the EV can do the round, nobody else’s work moves', async () => {
+    const { report, plan } = await small(['diesel_van', 'diesel_van'], 100);
+    const [o] = report.options;
+    equal(o.method, 'same'); equal(o.ev.orderIds.join(), plan.routes[0].orderIds.join());
+    equal(report.idle.length, 1);
+  });
+  test('an overloaded EV is never waved through', async () => {
+    const { report } = await small(['diesel_van'], 300);
+    const [o] = report.options;
+    equal(o.method, 'replan'); greater(o.blockers.length, 0);
+    equal(judge(o, { ...terms, ...defaultInputs(o.type), evPrice: 1 }).verdict, 'cannot', 'however cheap it is');
+  });
+  test('making a report leaves the live plan and fleet alone', () => quiet(async () => {
+    const { s } = await get('heavy');
+    const before = JSON.stringify([s.vehicles, s.orders, s.plan.metrics]);
+    const { plan } = s;
+    const again = await s.makeSwitchReport();
+    equal(JSON.stringify([s.vehicles, s.orders, s.plan.metrics]), before);
+    assert(s.plan === plan && !s.optimizing);
+    const [a, b] = [(await get('heavy')).report, again].map((r) => JSON.stringify(r.options.map((o) => o.bill)));
+    equal(a, b, 'and says the same thing twice');
+  }));
+  test('load decides the two demo days', () => quiet(async () => {
+    const verdicts = async (day) => (await get(day)).report.options
+      .map((o) => judge(o, { ...terms, ...defaultInputs(o.type) }).verdict);
+    assert((await verdicts('heavy')).every((v) => v === 'keep'), 'heavy goods: do not buy');
+    assert((await verdicts('light')).includes('close'), 'light parcels: at the right price');
   }));
 });
 

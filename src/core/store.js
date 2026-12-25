@@ -17,6 +17,7 @@ import {
   clearSession, clearWorkspace, storageAvailable, exportWorkspace, importWorkspace,
 } from './storage.js';
 import { fetchDemoPack } from './demo.js';
+import { planSwitch } from '../engines/switch.js';
 import { OsrmService } from '../services/osrm.js';
 import { GeocodeService, fallbackLabel } from '../services/geocode.js';
 import { NetworkMatrix } from '../engines/matrix.js';
@@ -65,6 +66,8 @@ export class Store {
     this.optimizing = false;
     this.optimizeProgress = null;
     this.pareto = null;
+    /** Last EV Switch Report, and the plan it was made from. */
+    this.switchReport = null;
 
     /** PERSONAL mode: the last computed journey, or null. */
     this.trip = null;
@@ -670,6 +673,38 @@ export class Store {
     } finally {
       this.optimizing = false;
       this.optimizeProgress = null;
+    }
+  }
+
+  /** Test every fuel vehicle's round with an electric one in its place. */
+  async makeSwitchReport() {
+    if (this.optimizing) return null;
+    if (!this.plan || this.planStale) {
+      if (!await this.optimizeFleet({ trigger: 'EV Switch Report' })) return null;
+    }
+    this.optimizing = true;
+    emit(EV.OPT_START, { trigger: 'EV Switch Report' });
+    try {
+      if (!this.matrix.ready) await this.buildMatrix();
+      const { plan } = this;
+      const planned = new Set([...plan.unserved, ...plan.routes.flatMap((r) => r.orderIds)]);
+      const report = await planSwitch({
+        plan, matrix: this.matrix, ctx: this.ctx, vehicles: this.vehicles, weights: this.weights,
+        orders: this.openOrders().filter((o) => planned.has(o.id)),
+        startMinutes: plan.meta?.startMinutes, chargePolicy: this.planEngine.chargePolicy,
+        onProgress: (p) => { this.optimizeProgress = p; emit(EV.OPT_PROGRESS, p); },
+      });
+      this.switchReport = report && { ...report, plan };
+      this.logEvent('optimize', 'EV Switch Report ready');
+      return this.switchReport;
+    } catch (err) {
+      console.error('[store] switch report failed', err);
+      emit(EV.OPT_FAILED, { message: err.message });
+      return null;
+    } finally {
+      this.optimizing = false;
+      this.optimizeProgress = null;
+      emit(EV.OPT_DONE, { plan: this.plan });
     }
   }
 

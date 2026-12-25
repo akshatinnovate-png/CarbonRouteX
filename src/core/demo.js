@@ -19,8 +19,20 @@ export async function fetchDemoPack() {
   return res.json();
 }
 
+/**
+ * Two made-up days on the same real roads. `heavy` is the main demo. `light`
+ * is the same stops with parcels at 30% of the weight and no electric vehicles
+ * yet, because load is what decides whether an EV pays.
+ */
+export const DEMO_DAYS = [
+  { key: 'heavy', label: 'Heavy goods, 2 EVs already' },
+  { key: 'light', label: 'Light parcels, no EVs yet' },
+];
+const LIGHT = 0.3;
+
 /** A complete workspace built from the pack. Ids are fixed, so plans repeat. */
-export function demoWorkspace(pack) {
+export function demoWorkspace(pack, day = 'heavy') {
+  const light = day === 'light';
   const ws = emptyWorkspace();
   const [depotName, lon, lat] = pack.depot;
   const place = (name) => ({ label: `${name}, Jamshedpur region`, short: name });
@@ -28,12 +40,15 @@ export function demoWorkspace(pack) {
   ws.onboarded = true;
   ws.mode = 'LOGISTICS';
   ws.settings.demo = true;
+  ws.settings.demoDay = light ? 'light' : 'heavy';
   ws.region = { label: 'Jamshedpur, Jharkhand', lon, lat, zoom: 11 };
   ws.depots = [{
     id: 'W-DEMO', name: `${depotName} depot (demo)`, lon, lat, ...place(depotName),
     dockCount: 4, openMinutes: 420, closeMinutes: 1260, createdAt: Date.now(),
   }];
-  ws.vehicles = pack.fleet.map(([callsign, type, energyLevel], i) => {
+  const fleet = light ? pack.fleet.map(([name, type, level]) => [
+    name.replace('EV', 'VAN'), VEHICLE_TYPES[type].dieselTwin ?? type, level]) : pack.fleet;
+  ws.vehicles = fleet.map(([callsign, type, energyLevel], i) => {
     const spec = VEHICLE_TYPES[type];
     return {
       id: `V-DEMO-${i + 1}`, callsign, registration: '', type, typeLabel: spec.label, driver: 'Unassigned',
@@ -44,7 +59,7 @@ export function demoWorkspace(pack) {
   });
   ws.orders = pack.stops.map(([name, x, y, weightKg, priority, windowOpen, deadline, serviceMinutes], i) => ({
     id: `ORD-DEMO-${String(i + 1).padStart(2, '0')}`, ref: `DEMO-${101 + i}`, consignee: `Drop near ${name}`,
-    goods: 'Demo parcel', notes: '', lon: x, lat: y, ...place(name), priority, weightKg, windowOpen, deadline,
+    goods: 'Demo parcel', notes: '', lon: x, lat: y, ...place(name), priority, weightKg: light ? Math.round(weightKg * LIGHT) : weightKg, windowOpen, deadline,
     serviceMinutes, status: 'pending', assignedVehicle: null, routeId: null, etaMinutes: null, deliveredAt: null,
     createdAt: Date.now(),
   }));
@@ -53,15 +68,18 @@ export function demoWorkspace(pack) {
 }
 
 /** Switch this browser to the demo day, keeping whatever was here before. */
-export async function startDemo() {
+export async function startDemo(day = 'heavy', { stay = false } = {}) {
   const pack = await fetchDemoPack();
   const current = loadWorkspace();
   if (!current.settings.demo && (current.account || current.depots.length || current.orders.length)) {
     localStorage.setItem(BACKUP, JSON.stringify({ workspace: current, session: loadSession() }));
   }
-  if (!saveWorkspace(demoWorkspace(pack))) throw new Error('this browser is not allowing storage');
+  if (!saveWorkspace(demoWorkspace(pack, day))) throw new Error('this browser is not allowing storage');
   saveSession({ name: 'Demo', at: Date.now() });
-  location.replace(location.pathname);
+  if (!stay || !location.hash) { location.replace(location.pathname); return; }
+  // Same page, same tab, new day. A bare hash change would not reload.
+  history.replaceState(null, '', location.pathname + location.hash);
+  location.reload();
 }
 
 export const hasBackup = () => { try { return !!localStorage.getItem(BACKUP); } catch { return false; } };
