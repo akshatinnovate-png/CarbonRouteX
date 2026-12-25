@@ -118,6 +118,23 @@ export function decodePolyline(str, precision = 5) {
   return coords;
 }
 
+/** The reverse: pack a list of points into a compact string. */
+export function encodePolyline(points, precision = 5) {
+  const factor = 10 ** precision;
+  let out = '', pLat = 0, pLon = 0;
+  const put = (delta) => {
+    let v = delta < 0 ? ~(delta << 1) : delta << 1;
+    while (v >= 0x20) { out += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; }
+    out += String.fromCharCode(v + 63);
+  };
+  for (const p of points) {
+    const lat = Math.round(p.lat * factor), lon = Math.round(p.lon * factor);
+    put(lat - pLat); put(lon - pLon);
+    pLat = lat; pLon = lon;
+  }
+  return out;
+}
+
 /** Total great-circle length of a {lon,lat} polyline, in km. */
 export function polylineKm(points) {
   let total = 0;

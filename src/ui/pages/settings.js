@@ -11,6 +11,7 @@ import { OSRM_DEFAULT_ENDPOINT } from '../../services/osrm.js';
 import { GEOCODE_ATTRIBUTION, GEOCODE_DEFAULT_ENDPOINT } from '../../services/geocode.js';
 import { storageAvailable } from '../../core/storage.js';
 import { icon } from '../icons.js';
+import { startDemo, endDemo, hasBackup } from '../../core/demo.js';
 import { page, card, kv, field, textInput, chip, confirmButton, statTile } from '../components.js';
 
 export function settingsPage(store, map) {
@@ -236,6 +237,14 @@ export function settingsPage(store, map) {
                 e.target.value = '';
               },
             })),
+          store.isDemo
+            ? el('button.btn.btn--sm', {
+              type: 'button', text: hasBackup() ? 'Leave demo, restore my workspace' : 'Leave demo', onclick: () => endDemo(),
+            })
+            : el('button.btn.btn--sm', {
+              type: 'button', text: 'Open the Jamshedpur demo',
+              onclick: () => startDemo().catch((err) => emit(EV.TOAST, { message: `The demo could not open: ${err.message}.`, tone: 'bad' })),
+            }),
           confirmButton('Delete everything', 'Really delete?', () => {
             store.resetWorkspace();
             location.reload();

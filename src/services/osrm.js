@@ -50,6 +50,8 @@ const SAME_ROAD_OVERLAP = 0.8;
 /** A road this much slower than the fastest is a detour, not a choice. */
 const MAX_STRETCH = 1.9;
 
+const placeKey = (p) => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`;
+
 export class OsrmService {
   constructor({ endpoint = DEFAULT_ENDPOINT, profile = 'driving' } = {}) {
     this.endpoint = endpoint.replace(/\/$/, '');
@@ -59,6 +61,22 @@ export class OsrmService {
     this.stats = { tableRequests: 0, routeRequests: 0, failures: 0, cacheHits: 0 };
     this.lastError = null;
     this.available = null; // null = untested, true/false once we know
+    /** Roads saved with the app: { index, durations, distances, lines }. */
+    this.pack = null;
+  }
+
+  /** Use a saved road network wherever it covers every point asked about. */
+  usePack(pack) {
+    if (!pack) { this.pack = null; return; }
+    const places = [pack.depot, ...pack.stops];
+    this.pack = { ...pack, index: new Map(places.map(([, lon, lat], i) => [placeKey({ lon, lat }), i])) };
+  }
+
+  /** Pack positions of these points, or null if any is not in the pack. */
+  _packed(points) {
+    if (!this.pack) return null;
+    const idx = points.map((p) => this.pack.index.get(placeKey(p)));
+    return idx.includes(undefined) ? null : idx;
   }
 
   setEndpoint(endpoint) {
@@ -117,6 +135,11 @@ export class OsrmService {
     if (points.length < 2) {
       return { durations: [[0]], distances: [[0]], estimated: false };
     }
+    const saved = this._packed(points);
+    if (saved) {
+      const pick = (m) => saved.map((i) => saved.map((j) => m[i][j]));
+      return { durations: pick(this.pack.durations), distances: pick(this.pack.distances), estimated: false, saved: true };
+    }
     if (points.length > MAX_TABLE_COORDS) {
       // Beyond the public server's limit the honest thing is to say so rather
       // than silently returning a worse answer.
@@ -163,6 +186,18 @@ export class OsrmService {
     const key = points.map((p) => `${round6(p.lon)},${round6(p.lat)}`).join(';');
     const cached = this.routeCache.get(key);
     if (cached) { this.stats.cacheHits++; return cached; }
+    const saved = this._packed(points);
+    if (saved) {
+      const legs = saved.slice(1).map((j, k) => ({
+        km: this.pack.distances[saved[k]][j] / 1000, minutes: this.pack.durations[saved[k]][j] / 60,
+      }));
+      return {
+        points: saved.slice(1).flatMap((j, k) => (saved[k] === j ? [points[k]] : decodePolyline(this.pack.lines[saved[k]][j], 5))),
+        km: legs.reduce((a, l) => a + l.km, 0),
+        minutes: legs.reduce((a, l) => a + l.minutes, 0),
+        legs, estimated: false, saved: true,
+      };
+    }
     // Collapse duplicate concurrent requests for the same geometry.
     if (this.inFlight.has(key)) return this.inFlight.get(key);
 

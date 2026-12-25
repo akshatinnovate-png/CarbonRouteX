@@ -2,7 +2,9 @@
 
 ### Optimize the Network. Not Just the Route.
 
-**Live: <https://akshatinnovate-png.github.io/CarbonRouteX/>**
+**Live: <https://akshatinnovate-png.github.io/CarbonRouteX/>** ·
+**[Jamshedpur demo day](https://akshatinnovate-png.github.io/CarbonRouteX/?demo)** (once open, it needs no internet) ·
+**[Evidence for every claim](docs/EVIDENCE.md)**
 
 **Route intelligence over real satellite imagery and real roads, optimising time,
 cost and carbon at the same time — for one journey, or for an entire fleet.**
@@ -21,7 +23,7 @@ any time from Settings:
 | **The question** | Which road should I take? | How should the whole network run today? |
 | **Scope** | One person, one vehicle, one journey | Many vehicles, many orders, many depots |
 | **You compare** | Fastest · Lowest cost · Lowest emissions · Balanced | A Pareto frontier across five objectives |
-| **Tabs** | Journey, Garage, Settings | Map, Optimise, Simulation, Depots, Fleet, Orders, Analytics, Carbon, Events, Settings |
+| **Tabs** | Journey, Garage, Settings | Map, Optimise, Simulation, Depots, Fleet, Orders, Analytics, Carbon, Electric, Events, Settings |
 
 The mode is a real fork, not a label: it changes the tab set, the optimiser that
 runs and the vocabulary. Both halves share the same physics — the same energy
@@ -65,8 +67,9 @@ you break the world on purpose, and re-solves.
 | **Optimisation frontier** | 22 independent optimiser runs across the weight simplex, plotted as a Pareto scatter. Click a point to adopt that plan. |
 | **Digital twin** | Traffic multipliers, vehicle failures, link closures, deadline changes — then **Replan**. |
 | **What-if engine** | Ask a hypothetical, measure it, and restore the world untouched. |
-| **Carbon intelligence** | Emissions across eight dimensions, causally attributed, with grid-carbon timing for the electric fleet. |
-| **Counterfactual** | A naive baseline against the optimised plan, metric by metric, labelled as calculated differences. |
+| **Carbon intelligence** | Emissions across eight dimensions, causally attributed, split into baseline, traffic, load and idling. |
+| **Electric fleet** | A charging sheet, each round against its diesel twin, which vehicle to electrify next, and a source for every figure. |
+| **Three plans, not two** | By hand, cost-only optimiser, CarbonRoute. The middle one is the fair opponent. |
 
 ## Real map, real roads
 
@@ -195,10 +198,9 @@ comparison against a road not taken, not a reduction in absolute terms, and the
 interface says exactly that underneath it — a cleaner drive is still a drive.
 
 **"When should I leave?"** Every hour of the next half-day is costed for the
-chosen road and vehicle and drawn as a strip, cleanest hour in gold. Both
-levers move: traffic changes how long the drive takes and therefore how much
-fuel it burns, and for an electric vehicle the grid's carbon intensity changes
-what that energy is worth. Clicking an hour re-plans at that time. When there
+chosen road and vehicle and drawn as a strip, cleanest hour in gold. Traffic is
+the lever: it changes how long the drive takes and so how much energy it burns.
+Clicking an hour re-plans at that time. When there
 is nothing meaningful to gain, it says so instead of nagging.
 
 **Roads found and roads chosen are two different numbers, and conflating them
@@ -210,9 +212,9 @@ and lists the ones no objective picked as **Other roads found**, each costed and
 selectable. Somebody who knows the route has reasons the objective function does
 not model; a bridge they would rather not cross again is a perfectly good one.
 
-An electric car is charged the **grid intensity of the hour it travels**, so the
-explanation can tell you that leaving at noon instead would be measurably cleaner
-for exactly the same distance.
+An electric car carries the **grid intensity of the hour it was plugged in**, not
+the hour it is driven, so charging time is its own choice: midday, evening or
+overnight.
 
 ### LOGISTICS — the full command centre
 
@@ -245,7 +247,7 @@ different ones and cramming them onto one screen made none of them comfortable.
 person planning their own commute has no depots, no order book and no dispatch,
 and offering those tabs greyed out would be worse than not offering them.
 
-**LOGISTICS mode** has ten, grouped by job:
+**LOGISTICS mode** has eleven, grouped by job:
 
 | Group | Tab | For |
 |---|---|---|
@@ -256,7 +258,8 @@ and offering those tabs greyed out would be worse than not offering them.
 | | Fleet | The vehicle register plus live telemetry |
 | | Orders | The delivery book — and the complete text equivalent of the map |
 | **Analyse** | Analytics | Baseline vs optimised, plus the route ledger |
-| | Carbon | Emissions breakdown, causal attribution, grid timing |
+| | Carbon | Emissions breakdown and causal attribution |
+| | Electric | Charging sheet, diesel comparison, what to electrify next, sources |
 | | Events | Operational timeline and the alert centre |
 | **System** | Settings | Basemap, routing endpoints, account, import/export |
 
@@ -387,16 +390,18 @@ INPUT            depots, vehicles, orders, weights, clock
   ↓
 ROAD MATRIX      one OSRM /table request for every stop pair
   ↓
-CONSTRAINTS      capacity (hard) · energy range (hard) · availability (hard)
+CONSTRAINTS      capacity (hard) · availability (hard) · road closures (hard)
                  deadlines (soft) · depot window (soft)
+                 range: running low books a refuel or charging stop
   ↓
-CANDIDATE GEN    regret-2 insertion over the 5 nearest depots per order
+CANDIDATE GEN    regret-2 insertion
   ↓
 ROUTE EVAL       depot → load → leg → service → … → return, costed leg by leg
   ↓
 OBJECTIVE        scalarised, normalised against a naive baseline
   ↓
-OPTIMISATION     simulated annealing: relocate · swap · 2-opt · eject/reinsert
+OPTIMISATION     annealing over ruin-and-recreate, plus relocate · swap ·
+                 2-opt · trade whole rounds between vehicles
   ↓
 VALIDATION       repair pass: eject the least valuable stop until feasible, reinsert
   ↓
@@ -414,9 +419,9 @@ score = w_time  × (fleet_minutes / ref_minutes)
       + w_co2   × (kg_CO2e       / ref_co2)
       + w_dist  × (distance_km   / ref_km)
       + w_rel   × (1 − reliability × on_time_rate)
-      + (late_minutes / ref_minutes) × LATE_PENALTY        // soft constraint
-      + (unserved × UNSERVED_PENALTY) / ref_minutes        // dropping an order
-      + hard_violations × 2.5                              // never published
+      + lateness, weighted by priority                     // soft constraint
+      + unserved orders, weighted by priority              // never worth doing
+      + hard violations                                    // never published
 ```
 
 Weights come straight from the Optimise sliders, normalised to sum to 1.
@@ -426,9 +431,14 @@ feasible slot, but processed in order of *regret*: the order whose second-best
 option is much worse than its best goes first, because that is the one we would
 most regret leaving until the good slots are gone. Regret is scaled by priority.
 
-**Improvement — simulated annealing.** Relocate, swap, 2-opt and eject moves, with
-temperature falling geometrically over 9,000 iterations. A move re-evaluates only
-the one or two routes it touched.
+**Improvement — ruin and recreate.** Most steps tear a cluster of neighbouring
+stops out of the plan and rebuild it; the rest are small moves. Annealing decides
+what to keep over 12,000 steps. A step re-costs only the routes it touched. The
+result is never worse than the baseline or, on a replan, than the plan it replaces.
+
+**How good is it?** 39 of 40 small cases match the best plan that exists, and it
+averages within 3% of the best known answers on seven published problems of up to
+100 stops. See [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Validation.** The annealer is *allowed* to visit infeasible states — that
 freedom is how it escapes local optima — so its result goes through an explicit
@@ -458,12 +468,13 @@ CO2e   = units × carrier_intensity(hour)
   *declines* as the vehicle delivers, and the energy engine sees that decline leg
   by leg, **visit order changes emissions, not just time**. There is a test for
   exactly this.
-- **`f_speed`** — a U-curve minimised near 62 km/h. Stop-and-go wastes energy; so
-  does high-speed drag. This is what makes congestion avoidance a *carbon* lever.
+- **`f_speed`** — a U-curve, best near 62 km/h for combustion and near 40 km/h for
+  electric. This is what makes avoiding congestion a *carbon* lever.
 - **`f_grade`** — neutral in this build; see [Limitations](#limitations).
-- **`carrier_intensity`** — constant for diesel and CNG; for battery-electric it
-  is the **grid intensity at the hour of travel**, so the same e-truck on the same
-  route at 11:00 and 19:00 emits very differently.
+- **`carrier_intensity`** — constant for diesel and CNG. For battery-electric it is
+  the grid at the hour the battery is **charged**, including power-line and charger
+  losses. Electricity taken from a charger on the road uses that hour instead.
+- **Idling at stops** is added on top.
 
 `explain.explainCarbon()` decomposes each leg's multipliers to separate the
 unavoidable physics from the part routing can actually change.
@@ -583,10 +594,15 @@ them — the public instances are rate-limited and offer no uptime guarantee.
 ## Testing
 
 ```bash
-node tests/engines.test.mjs
+node tests/engines.test.mjs     # 103 tests: every engine
+node tests/defence.test.mjs     # 35 tests: one per flaw found and fixed for v3
+node bench/exact.mjs            # the optimiser against every possible plan
+node bench/run.mjs              # against published problems
+node bench/value.mjs            # what weighing carbon is worth
+node bench/sensitivity.mjs      # what if our assumptions are wrong?
 ```
 
-103 tests, no dependencies, fully offline (the routing client's transport is stubbed
+The first three run on every push. No dependencies, fully offline (the routing client's transport is stubbed
 to exercise the documented fallback path).
 
 **Projection** — `project`/`unproject` round-trip, world-pixel round-trip at every
@@ -646,7 +662,7 @@ a day at the wheel rather than the two days a flat 32 km/h used to imply.
 **Personal trip engine** — a bicycle emits and costs nothing; the fastest road is
 not automatically the greenest, and neither is the shortest; one road in means one
 road out, flagged as the same road rather than dressed up as four; an electric car
-burns the same energy at noon and at 19:00 but emits more in the evening; a custom
+emits more when it is charged in the evening than at midday; a custom
 consumption figure scales the estimate linearly; comparison prose never dangles
 when nothing is worse; an unreachable routing service is reported, not disguised; **four roads found
 with one winner is reported as exactly that**, never as "there is one sensible
@@ -701,8 +717,7 @@ freight.
   underestimated.
 - **Emissions are estimates**, not measurements — published factors applied to
   modelled energy. Real fleets need on-board telematics.
-- **The VRP solve is heuristic.** Simulated annealing gives good solutions, not
-  provably optimal ones.
+- **The VRP solve is heuristic.** Good and measured, not provably optimal.
 - **Refuelling is modelled by distance, not by station.** The route knows it
   must stop and what that costs in time and wages; it does not know which
   forecourt, because no station dataset is wired in. Charging assumes a fast
@@ -716,7 +731,9 @@ freight.
   regulations, no cross-docking, no pickup-and-delivery pairing.
 - **Time windows are single and soft.** They can now sit on any day of the
   planning horizon, but a customer still gets one window, not several.
-- **Charging is not scheduled** — range is a constraint, not a mid-route activity.
+- **Depot charging assumes one charger per vehicle.** Vehicles never queue for one.
+- **Vehicle figures are listings, not road tests.** Load, traffic and idling curves
+  are our own. `bench/sensitivity.mjs` shows how much they matter.
 - **PERSONAL mode routes on the car network.** The public routing service models a
   car. A bicycle's and a motorcycle's durations are scaled from that, not routed on
   a cycle network, and the interface says so rather than implying otherwise.
@@ -741,7 +758,7 @@ freight.
 - Elevation service for real gradient-aware energy modelling
 - Live traffic and grid-intensity adapters behind the existing service interfaces
 - Driver hours-of-service and multi-trip constraints
-- Charging as a routable activity with a charger network
+- A real charger network, with locations and queues
 - Pickup-and-delivery pairing and backhaul
 - Stochastic optimisation over travel-time distributions
 - A Web Worker for the optimiser, freeing the main thread entirely
@@ -811,8 +828,8 @@ sensible plan in a fraction of a second, so the whole budget goes into improving
 
 **Why is the baseline deliberately naive?** Nearest depot, booking order, no
 sequencing, no carbon awareness — because that is what dispatch does without a
-system like this. Benchmarking against an already-good plan would understate the gap
-and mislead the operator.
+system like this. It is not the fair opponent, so the app also shows a
+cost-only optimiser: the gap to that one is what carbon-awareness adds.
 
 ## Attribution & licensing
 

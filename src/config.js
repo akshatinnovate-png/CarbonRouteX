@@ -9,8 +9,8 @@
 
 export const APP = {
   name: 'CarbonRoute',
-  tagline: 'AI Logistics Intelligence',
-  version: '2.0.0',
+  tagline: 'Logistics Intelligence',
+  version: '3.0.0',
   currency: '₹', // INR
   /** Where the map opens before the operator has chosen an operating region. */
   defaultRegion: { label: 'Hyderabad, India', lon: 78.4867, lat: 17.385, zoom: 11 },
@@ -36,41 +36,44 @@ export const APP = {
  *  - idlePerHr       : energy units burned per hour with the engine/cabin on
  *  - evTwin / dieselTwin : the like-for-like class used in EV comparisons
  */
+// Each class is modelled on a vehicle on sale in India. `consumption` is the
+// starting figure; load, speed and idling then push it up on a real round.
+// See SOURCES for where each came from.
 export const VEHICLE_TYPES = {
-  ev_van: {
-    key: 'ev_van', label: 'e-Van', energyType: 'bev', capacityKg: 900,
-    consumption: 21.5, unit: 'kWh/100km', loadSensitivity: 0.30, rangeKm: 240,
-    refuelMinutes: 45, // DC fast charge, 10% to 80%
-    chargerKw: 7.4, idlePerHr: 0.6, dieselTwin: 'diesel_van',
-    costPerKm: 4.1, driverCostPerHr: 210, maxSpeed: 95, icon: 'van',
+  ev_van: { // Tata Ace EV 1000: 21.3 kWh, derated from its certified 161 km
+    key: 'ev_van', label: 'e-Van', energyType: 'bev', capacityKg: 1000,
+    consumption: 16.5, unit: 'kWh/100km', loadSensitivity: 0.30, rangeKm: 129,
+    refuelMinutes: 105, // DC fast charge, 10% to 80%
+    chargerKw: 3.3, idlePerHr: 0.6, dieselTwin: 'diesel_van',
+    costPerKm: 4.1, driverCostPerHr: 210, maxSpeed: 60, icon: 'van',
   },
-  ev_truck: {
-    key: 'ev_truck', label: 'e-Truck', energyType: 'bev', capacityKg: 4200,
-    consumption: 78, unit: 'kWh/100km', loadSensitivity: 0.38, rangeKm: 210,
-    refuelMinutes: 65, // high-power charge, 10% to 80%
+  ev_truck: { // Tata Ultra T.7 Electric: 62.5 kWh, about 100 km
+    key: 'ev_truck', label: 'e-Truck', energyType: 'bev', capacityKg: 3700,
+    consumption: 62.5, unit: 'kWh/100km', loadSensitivity: 0.38, rangeKm: 100,
+    refuelMinutes: 120,
     chargerKw: 30, idlePerHr: 1.2, dieselTwin: 'diesel_truck',
-    costPerKm: 9.4, driverCostPerHr: 280, maxSpeed: 85, icon: 'truck',
+    costPerKm: 7.0, driverCostPerHr: 280, maxSpeed: 80, icon: 'truck',
   },
-  diesel_truck: {
-    key: 'diesel_truck', label: 'Diesel Truck', energyType: 'diesel', capacityKg: 7500,
-    consumption: 28.5, unit: 'L/100km', loadSensitivity: 0.42, rangeKm: 620,
+  diesel_truck: { // Tata T.7 Ultra: listed at 8 to 10 km/L
+    key: 'diesel_truck', label: 'Diesel Truck', energyType: 'diesel', capacityKg: 4000,
+    consumption: 11.1, unit: 'L/100km', loadSensitivity: 0.42, rangeKm: 540,
     refuelMinutes: 25, // pump, payment, walk-round
-    idlePerHr: 2.4, evTwin: 'ev_truck',
-    costPerKm: 7.2, driverCostPerHr: 280, maxSpeed: 90, icon: 'truck',
+    idlePerHr: 1.2, evTwin: 'ev_truck',
+    costPerKm: 7.2, driverCostPerHr: 280, maxSpeed: 80, icon: 'truck',
   },
-  diesel_van: {
-    key: 'diesel_van', label: 'Diesel Van', energyType: 'diesel', capacityKg: 1400,
-    consumption: 11.2, unit: 'L/100km', loadSensitivity: 0.33, rangeKm: 540,
+  diesel_van: { // Tata Intra V30: listed at 17 to 22 km/L
+    key: 'diesel_van', label: 'Diesel Van', energyType: 'diesel', capacityKg: 1300,
+    consumption: 5.1, unit: 'L/100km', loadSensitivity: 0.33, rangeKm: 540,
     refuelMinutes: 15, // pump and payment
-    idlePerHr: 0.9, evTwin: 'ev_van',
-    costPerKm: 4.6, driverCostPerHr: 210, maxSpeed: 100, icon: 'van',
+    idlePerHr: 0.6, evTwin: 'ev_van',
+    costPerKm: 4.6, driverCostPerHr: 210, maxSpeed: 80, icon: 'van',
   },
-  cng_truck: {
-    key: 'cng_truck', label: 'CNG Truck', energyType: 'cng', capacityKg: 5200,
-    consumption: 32.0, unit: 'kg/100km', loadSensitivity: 0.40, rangeKm: 380,
+  cng_truck: { // Eicher Pro 2059XP CNG: listed at about 10 km/kg
+    key: 'cng_truck', label: 'CNG Truck', energyType: 'cng', capacityKg: 3700,
+    consumption: 10.0, unit: 'kg/100km', loadSensitivity: 0.40, rangeKm: 380,
     refuelMinutes: 25, // CNG fill is slower than diesel
-    idlePerHr: 2.2, evTwin: 'ev_truck',
-    costPerKm: 6.4, driverCostPerHr: 280, maxSpeed: 85, icon: 'truck',
+    idlePerHr: 1.1, evTwin: 'ev_truck',
+    costPerKm: 6.4, driverCostPerHr: 280, maxSpeed: 80, icon: 'truck',
   },
 };
 
@@ -148,30 +151,47 @@ export const PERSONAL_OPTIONS = [
  */
 export const SOURCES = [
   { key: 'grid', label: 'Indian grid, annual average', value: '0.675 kg CO₂/kWh', status: 'published',
-    source: 'CEA CO₂ Baseline Database v22.0 (Aug 2026), FY 2025-26 weighted average',
-    url: 'https://cea.nic.in/cdm-co2-baseline-database/' },
+    source: 'CEA CO₂ Baseline Database v22.0, Table S, FY 2025-26 weighted average. Checked in the official PDF',
+    url: 'https://cea.nic.in/api/cdm-report-version/view-pdf/en/82' },
   { key: 'swing', label: 'Dirtiest vs cleanest hour', value: '19% gap', status: 'published',
     source: 'CSEP, Moving to a Cleaner Future (Jan 2025). The size of the gap is theirs; the hour-by-hour shape is our assumption',
     url: 'https://csep.org/wp-content/uploads/2025/01/Moving-to-a-Cleaner-Future-Is-Indias-Electricity-Grid-on-Track-PPT-style-research-output_19.01.2025.pdf' },
   { key: 'td', label: 'Lost in power lines', value: '16.64%', status: 'published',
     source: 'Ministry of Power, Lok Sabha answer: 3.55% transmission + 13.09% distribution, FY 2023-24',
     url: 'https://sundayguardianlive.com/news/indias-power-sector-bleeds-loses-1664-energy-136604/' },
-  { key: 'charger', label: 'Lost while charging', value: '10%', status: 'assumption',
-    source: 'Between ADAC wallbox tests (5–7%) and slow socket charging (13–24%)',
+  { key: 'charger', label: 'Lost while charging', value: '15%', status: 'assumption',
+    source: 'Within ADAC tests: 5–7% on a wallbox, 13–24% on a slow socket like the e-Van uses',
     url: 'https://insideevs.com/features/711659/ev-charger-efficiency-losses/' },
   { key: 'diesel', label: 'Diesel, well-to-wheel', value: '3.24 kg CO₂e/L', status: 'published',
     source: 'EN 16258:2012', url: 'https://www.mdpi.com/2076-3417/16/12/5820' },
   { key: 'petrol', label: 'Petrol, well-to-wheel', value: '2.88 kg CO₂e/L', status: 'published',
     source: 'EN 16258:2012', url: 'https://www.duoinlog.eu/wp-content/uploads/2014/02/Guide-Allocation-of-CO2-emissions.pdf' },
-  { key: 'cng', label: 'CNG, well-to-wheel', value: '2.98 kg CO₂e/kg', status: 'assumption',
-    source: 'Not yet traced to a primary source', url: null },
+  { key: 'cng', label: 'CNG, well-to-wheel', value: '3.79 kg CO₂e/kg', status: 'published',
+    source: 'GLEC Framework 2025, spark-ignition engine, as listed by Climatiq', url: 'https://www.climatiq.io/data/emission-factor/e354688c-34c2-80fb-9e8a-1e0d086d6402' },
   { key: 'tariff', label: 'EV charging tariff', value: '₹7.00 (09–16 h), ₹8.70 otherwise', status: 'reported',
     source: 'JSERC order for JBVNL from 1 April 2026. Other suppliers in the city may differ',
     url: 'https://thejharkhandstory.co.in/jharkhand-power-tariff-hiked-by-6-12-domestic-users-to-pay-55-paise-more/' },
   { key: 'dieselPrice', label: 'Diesel price', value: '₹101.31/L', status: 'reported',
     source: 'Jamshedpur, 21 October 2026', url: 'https://www.mypetrolprice.com/220/Diesel-price-in-Jamshedpur' },
-  { key: 'vehicles', label: 'Vehicle consumption, wages, upkeep', value: 'see Fleet', status: 'assumption',
-    source: 'Typical figures for each class, not measured on your vehicles', url: null },
+  { key: 'evan', label: 'e-Van', value: '21.3 kWh, 1,000 kg, 129 km', status: 'reported',
+    source: 'Tata Ace EV 1000 battery and payload. Certified for 161 km; we cut that by a fifth before load and traffic cut it further',
+    url: 'https://smalltrucks.tatamotors.com/ace-ev-1000' },
+  { key: 'derate', label: 'Real range vs certified', value: 'about 65–77%', status: 'reported',
+    source: 'Tata lists the Ace Pro EV at 155 km certified and 100–120 km real-world. A loaded e-Van here lands in the same band',
+    url: 'https://smalltrucks.tatamotors.com/ace-pro-ev' },
+  { key: 'dvan', label: 'Diesel Van', value: '5.1 L/100 km, 1,300 kg', status: 'reported',
+    source: 'Tata Intra V30, listed at 17–22 km/L. A listing, not a road test',
+    url: 'https://www.trucksbuses.com/compare-scv-pick-ups-mini-trucks-vans/tata-ace-gold-diesel-vs-tata-intra-v30' },
+  { key: 'etruck', label: 'e-Truck', value: '62.5 kWh, 3,700 kg, 100 km', status: 'reported',
+    source: 'Tata Ultra T.7 Electric listings', url: 'https://trucks.cardekho.com/en/trucks/tata/ultra-t-7-electric' },
+  { key: 'dtruck', label: 'Diesel Truck', value: '11.1 L/100 km, 4,000 kg', status: 'reported',
+    source: 'Tata T.7 Ultra, listed at 8–10 km/L', url: 'https://trucksbuses.com/trucks/cargo-truck/tata-ultra-t7/mileage' },
+  { key: 'ctruck', label: 'CNG Truck', value: '10 kg/100 km, 3,700 kg', status: 'reported',
+    source: 'Eicher Pro 2059XP CNG listings', url: 'https://trucks.cardekho.com/en/trucks/eicher/pro-2059xp-cng' },
+  { key: 'curves', label: 'Effect of load, traffic and idling', value: 'see energy.js', status: 'assumption',
+    source: 'Our own curves. They matter most to the diesel comparison, so each round also shows the mileage at which diesel would win', url: null },
+  { key: 'wages', label: 'Wages and upkeep', value: '₹210–280 an hour, ₹4–7 a km', status: 'assumption',
+    source: 'Typical figures, not taken from any company', url: null },
 ];
 
 /** Grid shape: relative demand for fossil plant by hour. Shape only — it is
@@ -185,7 +205,7 @@ export const GRID = {
   average: 0.675,        // kg CO2 per kWh leaving the power stations
   hourlyGap: 0.19,       // (dirtiest hour − cleanest hour) / dirtiest hour
   lineLoss: 0.1664,      // generated but never reaches the meter
-  chargerLoss: 0.10,     // drawn from the meter but never reaches the battery
+  chargerLoss: 0.15,     // drawn from the meter but never reaches the battery
 };
 
 /** Rescale the shape to a given mean and swing. Exported for sensitivity runs. */
@@ -204,7 +224,7 @@ export const ENERGY = {
     diesel: 3.24,  // kg CO2e per litre
     petrol: 2.88,  // kg CO2e per litre
     human: 0,      // a bicycle has no tailpipe and no fuel chain to account for
-    cng: 2.98,     // kg CO2e per kg
+    cng: 3.79,     // kg CO2e per kg
   },
   // Price per unit of energy carrier. Electricity is priced by the hour below.
   pricePerUnit: { diesel: 101.31, cng: 89.58, petrol: 106.19, human: 0 },
@@ -215,6 +235,8 @@ export const ENERGY = {
   gridIntensity: gridCurve(),
   /** Combustion engines are most efficient near 60 km/h. */
   optimalSpeed: 62,
+  /** How strongly slow traffic hurts them. 1 = our curve, 0 = not at all. */
+  slowPenalty: 1,
   /** Electric drivetrains are not: with no idling and regenerative braking the
    *  best speed is far lower, and drag takes over sooner. */
   optimalSpeedBev: 40,
@@ -255,12 +277,16 @@ export const PRESETS = {
   fastest:      { time: 0.62, cost: 0.10, emissions: 0.06, distance: 0.10, reliability: 0.12 },
   cheapest:     { time: 0.10, cost: 0.60, emissions: 0.08, distance: 0.14, reliability: 0.08 },
   greenest:     { time: 0.08, cost: 0.10, emissions: 0.62, distance: 0.12, reliability: 0.08 },
-  balanced:     { time: 0.22, cost: 0.22, emissions: 0.24, distance: 0.14, reliability: 0.18 },
+  // Weighted so that, over many test days, it is cleaner than a cost-only plan
+  // for almost no extra money. bench/value.mjs measures exactly that.
+  balanced:     { time: 0.08, cost: 0.36, emissions: 0.40, distance: 0, reliability: 0.16 },
 };
 
 export const OPTIMIZER = {
   maxIterations: 12000,     // annealing steps
   restarts: 1,
+  wholeRounds: 0.1,         // share of tear-downs that clear whole rounds (mixed fleets)
+  opponentTries: 4,         // independent searches for the cost-only comparison
   timeSliceMs: 12,          // work per animation frame — keeps the UI fluid
   // Temperatures are fractions of the starting score, so the search behaves
   // the same for a 5-stop round and a 1,300 km haul. Tuned in bench/.

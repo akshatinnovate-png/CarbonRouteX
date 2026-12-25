@@ -79,7 +79,8 @@ export function analyticsPage(store, map) {
         el('p.basis', {
           text: `${same ? '' : 'The plans deliver different numbers of orders, so totals are not directly comparable. '}`
             + 'Dispatching by hand is a deliberately simple stand-in, not a measurement of any real company. '
-            + 'The cost-only row is the fair opponent.',
+            + 'The cost-only row is the fair opponent. '
+            + (store.isDemo ? 'This demo day is a good one: across 30 other test days the gain over cost-only averaged 2.0% on Balanced and 4.4% on Greenest.' : ''),
         })));
   }
 

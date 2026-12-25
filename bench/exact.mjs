@@ -85,4 +85,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   console.log(`${hits} of ${cases} cases: the optimiser returned the best plan that exists.`);
   console.log(`${plans.toLocaleString('en-IN')} plans checked one by one. Worst gap ${(worst * 100).toFixed(3)}%.`);
+  if (worst > 0.01) process.exitCode = 1; // CI fails if it ever drifts past 1%
 }

@@ -149,8 +149,9 @@ export class NetworkMatrix {
     if (!Number.isFinite(km) || !Number.isFinite(freeFlowMin)) return null;
 
     const congestion = this.congestionFactor(i, j, profile.clockMinutes);
-    const minutes = freeFlowMin * congestion;
     const type = profile.type;
+    // Road times are for a car. A vehicle that cannot go that fast takes longer.
+    const minutes = Math.max(freeFlowMin * congestion, (km / type.maxSpeed) * 60);
     // Average speed over the leg drives the consumption curve, so congestion
     // costs energy as well as time — which is the whole point.
     const speed = minutes > 0 ? clamp((km / (minutes / 60)), 3, type.maxSpeed) : type.maxSpeed;

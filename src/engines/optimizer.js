@@ -252,7 +252,9 @@ export class Optimizer {
     let bestState = snapshot(state);
     const history = [{ iteration: 0, score: current, best }];
 
-    const rounds = Math.max(1, OPTIMIZER.restarts);
+    // A small round is cheap to search, so search it several times from hot.
+    const small = [...state.lists.values()].flat().length + state.unserved.length <= 12;
+    const rounds = small ? 4 : Math.max(1, OPTIMIZER.restarts);
     const perRound = Math.max(1, Math.round(iterations / rounds));
     let sliceStart = performance.now();
     let it = 0;
@@ -260,7 +262,7 @@ export class Optimizer {
     for (let round = 0; round < rounds && !this.cancelled; round++) {
       if (round > 0) { state = snapshot(bestState); current = best; }
       // Later rounds start cooler: they refine the best plan, not rediscover it.
-      const t0 = OPTIMIZER.startTemp * Math.min(best, 2) * (round === 0 ? 1 : 0.35);
+      const t0 = OPTIMIZER.startTemp * Math.min(best, 2) * (small ? 1 + round * 3 : round === 0 ? 1 : 0.35);
       const t1 = OPTIMIZER.endTemp * Math.min(best, 2);
       for (let k = 0; k < perRound; k++, it++) {
         if (this.cancelled) break;
@@ -321,6 +323,7 @@ export class Optimizer {
       return [id, others.slice(0, 40)];
     }));
     return {
+      mixed: new Set(vehicles.map((v) => v.type)).size > 1,
       vehicles, ids, weight, near, index: m.indexById,
       capacity: new Map(vehicles.map((v) => [v.id, VEHICLE_TYPES[v.type].capacityKg])),
     };
@@ -352,6 +355,17 @@ export class Optimizer {
 
     const removed = new Set(pool.length <= 6 ? pool : pool.filter(() => rand() < 6 / pool.length));
     const lists = new Map();
+    // In a mixed fleet, sometimes clear whole rounds: which vehicle does which
+    // round matters as much as the order inside it.
+    if (search.mixed && rand() < OPTIMIZER.wholeRounds) {
+      const busyIds = [...state.lists.keys()].filter((id) => state.lists.get(id).length);
+      for (let k = 0; k < 2 && busyIds.length; k++) {
+        const [vid] = busyIds.splice(Math.floor(rand() * busyIds.length), 1);
+        for (const x of state.lists.get(vid)) removed.add(x);
+        lists.set(vid, []);
+      }
+      strings = 0;
+    }
     for (const id of [seed, ...near.get(seed)]) {
       if (strings <= 0) break;
       const vid = owner.get(id);
@@ -450,6 +464,13 @@ export class Optimizer {
     if (!busy.length) return null;
     const load = (list) => list.reduce((a, id) => a + weight.get(id), 0);
     const fits = (vid, list) => load(list) <= capacity.get(vid);
+    if (search.mixed && rand() < 0.15) {
+      // HAND OVER: two vehicles trade whole rounds.
+      const a = pick(busy), b = pick(all);
+      if (a === b) return null;
+      const la = state.lists.get(a), lb = state.lists.get(b);
+      return fits(a, lb) && fits(b, la) ? { lists: new Map([[a, lb.slice()], [b, la.slice()]]) } : null;
+    }
     const roll = rand();
 
     if (roll < 0.35) {
@@ -605,13 +626,50 @@ export class Optimizer {
       });
       if (this.cancelled) return null;
 
-      const repaired = this.validate(improved, w, startMinutes);
-      const plan = finalisePlan([...repaired.routes.values()], repaired.unserved, w, this.ctx, { label, startMinutes });
-      plan.repairs = repaired.repairs;
-      const scored = scorePlan(plan, w, ref);
-      plan.score = scored.score;
-      plan.scoreBreakdown = scored;
-      plan.reference = ref;
+      const publish = (solution, weightsUsed, name) => {
+        const fixed = this.validate(solution, weightsUsed, startMinutes);
+        const p = finalisePlan([...fixed.routes.values()], fixed.unserved, w, this.ctx, { label: name, startMinutes });
+        p.repairs = fixed.repairs;
+        const scored = scorePlan(p, w, ref);
+        p.score = scored.score;
+        p.scoreBreakdown = scored;
+        p.reference = ref;
+        return p;
+      };
+      let plan = publish(improved, w, label);
+
+      // What a competent cost-minimising planner would have done. Separates the
+      // saving any good routing tool finds from the part carbon weighting adds.
+      let conventional = null;
+      if (compareConventional) {
+        const cw = normaliseWeights({ time: 0, cost: 0.95, emissions: 0, distance: 0, reliability: 0.05 });
+        // Planned from scratch, knowing nothing of the user's weights. Cost alone
+        // is a bumpier search than a blend, so the opponent gets several tries
+        // and keeps its best: a weak opponent would flatter us.
+        let alt = null, altScore = Infinity;
+        for (let k = 0; k < OPTIMIZER.opponentTries; k++) {
+          const crand = rng(seed + 1 + k * 101);
+          const cbuilt = await this.construct({ vehicles, orders: openOrders, weights: cw, startMinutes, ref, rand: crand });
+          if (this.cancelled) return null;
+          const s0 = this._bestStart([cbuilt, base], { vehicles, orders: openOrders, weights: cw, startMinutes, ref });
+          const tried = await this.improve({
+            ...s0, vehicles, weights: cw, startMinutes, ref, iterations: Math.round(iterations * 0.75), rand: crand,
+          });
+          if (this.cancelled) return null;
+          const score = this.quickScore(tried.routes, tried.unserved, cw, ref);
+          if (score < altScore) { alt = tried; altScore = score; }
+        }
+        conventional = publish(alt, cw, 'Cost-only optimiser');
+        // Each search may stumble on the better answer to the other's question.
+        // Let both plans use it, so neither row is ever beaten by accident.
+        const same = (x, y) => x.metrics.unserved === y.metrics.unserved && x.metrics.lateOrders === y.metrics.lateOrders;
+        if (conventional.score < plan.score - 1e-12) {
+          plan = { ...conventional, label };
+        } else if (same(plan, conventional) && plan.metrics.cost < conventional.metrics.cost) {
+          conventional = { ...plan, label: 'Cost-only optimiser' };
+        }
+        conventional.id = 'PLAN-COST-ONLY';
+      }
 
       const baseScored = scorePlan(base, w, ref);
       base.score = baseScored.score;
@@ -626,22 +684,6 @@ export class Optimizer {
         iterations,
         improvement: base.score > 0 ? (base.score - plan.score) / base.score : 0,
       };
-
-      // What a competent cost-minimising planner would have done. Separates the
-      // saving any good routing tool finds from the part carbon weighting adds.
-      let conventional = null;
-      if (compareConventional) {
-        const cw = normaliseWeights(PRESETS.cheapest);
-        cw.cost += cw.emissions; cw.emissions = 0;
-        const s0 = this._bestStart([built, base], { vehicles, orders: openOrders, weights: cw, startMinutes, ref });
-        const alt = await this.improve({
-          ...s0, vehicles, weights: cw, startMinutes, ref, iterations, rand: rng(seed + 1),
-        });
-        if (this.cancelled) return null;
-        const fixed = this.validate(alt, cw, startMinutes);
-        conventional = finalisePlan([...fixed.routes.values()], fixed.unserved, cw, this.ctx, { label: 'Cost-only optimiser', startMinutes });
-        conventional.id = 'PLAN-COST-ONLY';
-      }
       return { plan, baseline: base, conventional, history: improved.history, stats, reference: ref };
     } finally {
       this.running = false;

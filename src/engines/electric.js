@@ -9,7 +9,7 @@
  *   3. Which diesel vehicle should be replaced first?
  */
 
-import { CHARGING, GRID, VEHICLE_TYPES } from '../config.js';
+import { CHARGING, ENERGY, GRID, VEHICLE_TYPES } from '../config.js';
 import { lossMultiplier, planCharge } from './emissions.js';
 
 const isElectric = (r) => VEHICLE_TYPES[r.vehicleType]?.energyType === 'bev';
@@ -41,7 +41,8 @@ export function chargingSheet(plan, ctx, policy) {
 
 /**
  * Each electric round against its diesel equivalent. `breakEven` is the grid
- * intensity, at the power station, above which the diesel would be cleaner.
+ * intensity, at the power station, above which the diesel would be cleaner;
+ * `dieselWinsAt` is the mileage it would need to be cleaner on today's grid.
  */
 export function againstDiesel(plan, ctx, engine) {
   return plan.routes.filter((r) => r.orderIds.length && isElectric(r)).map((r) => {
@@ -52,6 +53,9 @@ export function againstDiesel(plan, ctx, engine) {
       vehicle, route: r, diesel, twin: VEHICLE_TYPES[twin].label,
       co2Saved: diesel.co2 - r.co2, costSaved: diesel.cost - r.cost,
       breakEven: r.units > 0 ? diesel.co2 / (r.units * lossMultiplier()) : null,
+      // What the diesel manages on this round, and what it would need to win.
+      dieselKmPerL: diesel.units > 0 ? diesel.km / diesel.units : null,
+      dieselWinsAt: r.co2 > 0 ? (r.km * ENERGY.co2ePerUnit.diesel) / r.co2 : null,
     };
   });
 }

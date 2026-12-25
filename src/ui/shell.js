@@ -268,12 +268,14 @@ export function initTopbar(store, shell) {
     const s = store.serviceStatus;
     const routingOk = s.routing === 'ok';
     const estimating = store.matrix.estimated && store.matrix.ready;
-    serviceEl.className = `chip ${routingOk && !estimating ? 'chip--green' : s.routing === 'unknown' ? '' : 'chip--red'}`;
-    serviceEl.title = routingOk
+    // The demo day carries its own roads, so it does not care about the network.
+    const saved = store.isDemo && !!store.osrm.pack && !estimating;
+    serviceEl.className = `chip ${saved || (routingOk && !estimating) ? 'chip--green' : s.routing === 'unknown' ? '' : 'chip--red'}`;
+    serviceEl.title = saved ? 'Real roads saved with the app. The demo day needs no internet connection.' : routingOk
       ? 'Road distances come from the live routing service over OpenStreetMap data.'
       : (s.message || 'The routing service is unreachable; distances fall back to straight-line estimates.');
     mount(serviceEl, el('i.dot'),
-      s.routing === 'unknown' ? 'Checking roads…'
+      saved ? 'Saved roads' : s.routing === 'unknown' ? 'Checking roads…'
         : routingOk ? (estimating ? 'Estimated distances' : 'Live road routing')
           : 'Routing offline');
   };
@@ -298,7 +300,7 @@ export function initTopbar(store, shell) {
   });
   on(EV.OPT_DONE, () => {
     const high = store.activeAlerts().filter((a) => a.severity === 'high').length;
-    setStatus(high ? 'alert' : 'idle', high ? `${high} high alert${high > 1 ? 's' : ''}` : 'Plan optimal');
+    setStatus(high ? 'alert' : 'idle', high ? `${high} high alert${high > 1 ? 's' : ''}` : store.planStale ? 'Plan out of date' : 'Plan ready');
   });
   on(EV.OPT_FAILED, () => setStatus('alert', 'Optimisation failed'));
   on(EV.ALERTS_CHANGED, () => {

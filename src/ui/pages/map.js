@@ -143,13 +143,14 @@ export function mapPage(store, map) {
     }
     const m = store.heroMetrics();
 
-    if (!heroCells || hero.childElementCount !== HERO.length) {
+    if (!heroCells || hero.querySelectorAll('.hero-stat').length !== HERO.length) {
       const cells = HERO.map((h) => el('div.hero-stat', { dataset: { tone: h.tone || '' } },
         el('span.k', { text: h.label }),
         el('span.v.num', null,
           el('span.val', { text: h.fmt(h.raw(m)) }),
           h.sub ? el('small', { text: h.sub(m) }) : null)));
       mount(hero, ...cells);
+      if (store.isDemo) hero.append(el('div.demo-note', { title: 'Places and roads are real. Orders, weights and vehicles are made up.', text: 'Demo day · made-up orders, real roads' }));
       heroCells = HERO.map((h, i) => ({
         spec: h,
         val: cells[i].querySelector('.val'),

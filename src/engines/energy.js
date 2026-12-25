@@ -39,7 +39,7 @@ export function speedFactor(speedKmh, energyType = 'diesel') {
   }
   // Below the optimum, idling and transient losses dominate and grow sharply.
   const under = (opt - v) / opt;
-  return 1 + 1.35 * under * under + 0.45 * under;
+  return 1 + ENERGY.slowPenalty * (1.35 * under * under + 0.45 * under);
 }
 
 /** Grade factor. `regen` is the fraction of downhill energy recovered. */

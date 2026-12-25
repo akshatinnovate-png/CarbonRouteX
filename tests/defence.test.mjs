@@ -15,6 +15,9 @@ import { againstDiesel, chargingSheet, electrifyNext } from '../src/engines/elec
 import { departureSweep, evaluateTrip } from '../src/engines/personal.js';
 import { speedFactor } from '../src/engines/energy.js';
 import { Store } from '../src/core/store.js';
+import { demoWorkspace } from '../src/core/demo.js';
+import { decodePolyline, haversineKm } from '../src/render/mercator.js';
+import { readFileSync } from 'node:fs';
 
 const W = normaliseWeights(PRESETS.balanced);
 const GREEN = normaliseWeights(PRESETS.greenest);
@@ -43,7 +46,7 @@ suite('Grid and charging physics', () => {
     close((Math.max(...c) - Math.min(...c)) / Math.max(...c), 0.19, 1e-9, 'CSEP hourly gap');
   });
   test('electricity carries its line and charger losses', () => {
-    close(lossMultiplier(), 1 / (0.8336 * 0.9), 1e-9);
+    close(lossMultiplier(), 1 / (0.8336 * 0.85), 1e-9);
     close(intensityAt('bev', 600), gridIntensityAt(600) * lossMultiplier(), 1e-12);
   });
   test('driving hour does not change an electric trip’s intensity; charging hour does', () => {
@@ -75,7 +78,7 @@ suite('Grid and charging physics', () => {
     equal(c.fits, false);
   });
   test('the solar-hours tariff applies from 09:00 to 16:00', () => {
-    close(priceAt('bev', 12 * 60) * 0.9, 7.0, 1e-9); close(priceAt('bev', 20 * 60) * 0.9, 8.7, 1e-9);
+    close(priceAt('bev', 12 * 60) * 0.85, 7.0, 1e-9); close(priceAt('bev', 20 * 60) * 0.85, 8.7, 1e-9);
   });
   test('electric and combustion engines have different best speeds', () => {
     greater(speedFactor(20, 'diesel'), speedFactor(20, 'bev'));
@@ -260,6 +263,49 @@ suite('Electric page', () => {
     const flat = gridCurve({ hourlyGap: 0 });
     assert(flat.every((v) => Math.abs(v - 0.675) < 1e-12));
   });
+});
+
+suite('The Jamshedpur demo day', () => {
+  const pack = JSON.parse(readFileSync(new URL('../src/data/jamshedpur.json', import.meta.url)));
+  const offline = async (preset = 'balanced') => {
+    const s = await storeWith({ stops: 0, types: [] });
+    s.workspace = demoWorkspace(pack);
+    s.reindex(); s.ctx.depots = s.depots; s.osrm.usePack(pack);
+    s.applyPreset(preset);
+    await s.optimizeFleet();
+    return s;
+  };
+  test('plans on real roads with the network cable out', () => quiet(async () => {
+    const s = await offline();
+    equal(s.matrix.estimated, false);
+    equal(s.plan.metrics.stops, 24); equal(s.plan.metrics.unserved, 0); equal(s.plan.metrics.lateOrders, 0);
+    await new Promise((r) => { setTimeout(r, 50); });
+    for (const r of s.plan.routes.filter((x) => x.orderIds.length)) {
+      const depot = s.depots[0];
+      const geo = await s.osrm.route([depot, ...r.stops, depot]);
+      equal(geo.estimated, false); close(geo.km, r.km, 0.01); greater(geo.points.length, r.stops.length);
+    }
+  }));
+  test('saved roads start and end where the stops are', () => {
+    const at = [pack.depot, ...pack.stops];
+    pack.lines.forEach((row, i) => row.forEach((line, j) => {
+      if (i === j) return;
+      const pts = decodePolyline(line, 5);
+      for (const [p, [, lon, lat]] of [[pts[0], at[i]], [pts[pts.length - 1], at[j]]]) {
+        atMost(haversineKm(p.lon, p.lat, lon, lat), 0.05, `${at[i][0]} to ${at[j][0]}`);
+      }
+    }));
+  });
+  test('weighing carbon never makes the demo dirtier than cost alone', () => quiet(async () => {
+    const opponents = new Set();
+    for (const preset of ['balanced', 'greenest']) {
+      const s = await offline(preset);
+      atMost(s.plan.metrics.co2, s.conventional.metrics.co2 + 1e-6, preset);
+      atMost(s.conventional.metrics.cost, s.plan.metrics.cost + 1e-6, preset);
+      opponents.add(s.conventional.metrics.cost.toFixed(4));
+    }
+    equal(opponents.size, 1, 'the cost-only opponent does not depend on your weights');
+  }));
 });
 
 assert(OPTIMIZER.unservedPenalty > 1, 'config');

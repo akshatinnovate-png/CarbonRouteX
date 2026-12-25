@@ -16,6 +16,7 @@
 import { APP } from './config.js';
 import { EV, emit, on } from './core/bus.js';
 import { store } from './core/store.js';
+import { startDemo } from './core/demo.js';
 import { TileMap } from './render/tileMap.js';
 import { makeProvider, customProvider, DEFAULT_PROVIDER } from './services/tiles.js';
 import { installOverlays } from './render/overlays.js';
@@ -31,6 +32,11 @@ import { icon } from './ui/icons.js';
 
 async function boot() {
   initToasts();
+
+  // A link ending in ?demo goes straight to the Jamshedpur demo day.
+  if (new URLSearchParams(location.search).has('demo')) {
+    try { await startDemo(); return; } catch (err) { console.warn('Demo unavailable:', err.message); }
+  }
 
   try {
     await store.init();

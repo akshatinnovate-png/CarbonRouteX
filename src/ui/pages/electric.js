@@ -89,13 +89,13 @@ export function electricPage(store) {
       xFormat: (v) => `${String(Math.round(v)).padStart(2, '0')}:00`, yFormat: (v) => v.toFixed(2),
     }));
     const spread = sheet.length
-      ? 1 - sheet.reduce((a, r) => a + r.options.smart.co2, 0) / Math.max(1e-9, sheet.reduce((a, r) => a + r.options.return.co2, 0)) : 0;
+      ? 1 - sheet.reduce((a, r) => a + r.options.smart.co2, 0) / Math.max(1e-9, sheet.reduce((a, r) => a + r.options.overnight.co2, 0)) : 0;
     return card('The grid, hour by hour', el('span.eyebrow', { text: 'AT THE POWER STATION' }),
       el('div.stack-sm', null,
         el('div.chart-wrap', null, canvas),
         el('p', {
           text: `India's grid averages ${num(GRID.average, 3)} kg a unit. Its cleanest hour is about ${pct(GRID.hourlyGap, 0)} `
-            + `below its dirtiest. ${sheet.length ? `For this fleet, picking the cleanest slot it can reach is worth ${pct(Math.max(0, spread), 1)} over plugging in on return.` : ''}`,
+            + `below its dirtiest. ${spread > 0.005 ? `For this fleet, the cleanest slot it can reach cuts charging emissions by ${pct(spread, 1)} compared with overnight.` : ''}`,
         }),
         el('p.basis', {
           text: `Then ${pct(GRID.lineLoss, 1)} is lost in power lines and ${pct(GRID.chargerLoss, 0)} in the charger, and we count both. `
@@ -114,10 +114,13 @@ export function electricPage(store) {
           { key: 'd', label: 'Diesel CO₂e', right: true, get: (r) => fkg(r.diesel.co2, 1) },
           { key: 's', label: 'CO₂e saved', right: true, get: (r) => pct(r.co2Saved / Math.max(r.diesel.co2, 1e-9), 0) },
           { key: 'c', label: 'Money saved', right: true, get: (r) => money(r.costSaved) },
+          { key: 'm', label: 'Diesel does', right: true, get: (r) => `${num(r.dieselKmPerL, 1)} km/L` },
+          { key: 'w', label: 'Diesel wins above', right: true, get: (r) => `${num(r.dieselWinsAt, 1)} km/L` },
           { key: 'b', label: 'Break-even grid', right: true, get: (r) => `${num(r.breakEven, 2)} kg/kWh` },
         ], { caption: 'Electric rounds against their diesel equivalents' }),
         el('p.basis', {
-          text: `Break-even is how dirty the grid would have to be before diesel won. Today's average is ${num(GRID.average, 3)}. `
+          text: 'Our diesel mileage is modelled for a loaded round in traffic, so we show the figure that would prove us wrong: '
+            + `if a diesel really does better than "wins above", it is the cleaner choice. Break-even grid is how dirty the grid would have to be. Today's average is ${num(GRID.average, 3)}. `
             + 'Running emissions only: making the battery and the vehicle is not included, and neither is the purchase price.',
         })));
   }
@@ -132,8 +135,9 @@ export function electricPage(store) {
           { key: 'km', label: 'Round', right: true, get: (r) => `${num(r.route.km, 0)} km` },
           { key: 'co2', label: 'CO₂e saved', right: true, get: (r) => (r.feasible ? fkg(r.co2Saved, 1) : '—') },
           { key: 'cost', label: 'Money saved', right: true, get: (r) => (r.feasible ? money(r.costSaved) : '—') },
-          { key: 'ok', label: 'Works today?', render: (r) => (r.blockers.length
-            ? el('span', null, chip(r.feasible ? 'With limits' : 'No', r.feasible ? 'amber' : 'red'), el('small', { text: ` ${r.blockers.join('; ')}` }))
+          { key: 'ok', label: 'Works today?', render: (r) => (r.blockers.length > 0
+            || r.co2Saved <= 0
+            ? el('span', null, chip(!r.blockers.length ? 'Not cleaner yet' : r.feasible ? 'With limits' : 'No', r.feasible ? 'amber' : 'red'), el('small', { text: ` ${r.blockers.join('; ')}` }))
             : chip('Yes', 'green')) },
         ], { caption: 'Electrification ranking' }),
         el('p.basis', { text: 'Each round is re-costed with an electric vehicle of the matching class, starting full. Savings are for this one day of work.' })));

@@ -222,6 +222,10 @@ body > #map-canvas { position: fixed; inset: auto; width: 0; height: 0; opacity:
   min-width: 92px;
   display: flex; flex-direction: column; gap: 1px;
 }
+.demo-note {
+  background: var(--glass); color: var(--muted);
+  display: flex; align-items: center; padding: 8px 14px; font-size: 12px;
+}
 .hero-stat .k {
   font-family: var(--font-mono); font-size: 9px; letter-spacing: .14em;
   text-transform: uppercase; color: var(--muted);
@@ -467,4 +471,11 @@ body > #map-canvas { position: fixed; inset: auto; width: 0; height: 0; opacity:
   .tabbar:has(.tab:nth-child(4)) .tab-label { display: none; }
   .tabbar:not(:has(.tab:nth-child(4))) .tab-label { display: inline; }
   .tab { padding: 11px 12px; }
+}
+
+/* Phones: the mark is enough of a brand, and long controls wrap. */
+@media (max-width: 620px) {
+  .topbar .brand-text, .topbar #help-btn { display: none; }
+  .topbar { gap: 8px; }
+  .page .segmented { flex-wrap: wrap; }
 }

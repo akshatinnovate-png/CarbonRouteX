@@ -16,6 +16,8 @@
  */
 
 import { APP } from '../config.js';
+import { EV, emit } from '../core/bus.js';
+import { startDemo } from '../core/demo.js';
 import { el, mount, announce, focusInto } from '../util/dom.js';
 import { icon } from './icons.js';
 import { revealStagger } from './motion.js';
@@ -80,6 +82,18 @@ export function initLanding(store, { onChoose } = {}) {
               type: 'button',
               html: `${icon('bolt', 15)}<span>Start optimising</span>`,
               onclick: () => { phase = 'choose'; render(); announce('Choose what you are optimising'); },
+            }),
+            el('button.btn.btn--lg', {
+              type: 'button',
+              html: `${icon('truck', 15)}<span>Open the Jamshedpur demo</span>`,
+              onclick: async (e) => {
+                const btn = e.currentTarget;
+                btn.disabled = true;
+                try { await startDemo(); } catch (err) {
+                  btn.disabled = false;
+                  emit(EV.TOAST, { message: `The demo could not open: ${err.message}.`, tone: 'bad' });
+                }
+              },
             }),
             el('a.landing-link', {
               href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener',

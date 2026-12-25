@@ -16,6 +16,7 @@ import {
   loadWorkspace, saveWorkspace, emptyWorkspace, loadSession, saveSession,
   clearSession, clearWorkspace, storageAvailable, exportWorkspace, importWorkspace,
 } from './storage.js';
+import { fetchDemoPack } from './demo.js';
 import { OsrmService } from '../services/osrm.js';
 import { GeocodeService, fallbackLabel } from '../services/geocode.js';
 import { NetworkMatrix } from '../engines/matrix.js';
@@ -115,6 +116,8 @@ export class Store {
     if (s.weights) { this.weights = normaliseWeights(s.weights); this.preset = s.preset || 'custom'; }
     if (s.layers) Object.assign(this.layers, s.layers);
     if (s.osrmEndpoint) this.osrm.setEndpoint(s.osrmEndpoint);
+    // The demo day carries its own roads. Without them it still runs, live.
+    if (s.demo) { try { this.osrm.usePack(await fetchDemoPack()); } catch { /* live routing */ } }
     if (s.geocodeEndpoint) this.geocode.setEndpoint(s.geocodeEndpoint);
 
     this.reindex();
@@ -241,6 +244,8 @@ export class Store {
     this.reindex();
     emit(EV.STATE_CHANGED, this);
   }
+
+  get isDemo() { return !!this.settings.demo; }
 
   exportJson() { return exportWorkspace(this.workspace); }
 
