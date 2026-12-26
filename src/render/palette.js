@@ -3,7 +3,8 @@
  *
  * Mirrors styles/tokens.css. Two rules govern everything here:
  *
- *  1. TEAL means movement: active routes, live vehicles, the working network.
+ *  1. TEAL means the working network: depots, standard stops, live status.
+ *     Each vehicle also has a colour of its own; see vehicleColor().
  *  2. GOLD is rare and earned: the selected object, the optimised result, the
  *     metric that matters. If gold is everywhere it means nothing.
  *
@@ -66,15 +67,17 @@ export const ROUTE_STATE = {
 };
 
 /**
- * Vehicle hue ramp. Deliberately a narrow teal-to-blue band rather than a
- * rainbow: a fleet should read as one system with distinguishable members,
- * not as a bag of unrelated colours.
+ * One colour per vehicle, used for its route, its marker and its table row.
+ *
+ * This was a narrow teal-to-blue band, and on satellite imagery two routes
+ * leaving the same depot could not be told apart. Gold and red stay out of the
+ * list: gold means "selected" and red means "something is wrong".
  */
 export function vehicleColor(index) {
   const ramp = [
-    '#0d8f8f', '#1b7f9e', '#0f9d76', '#2a6f8f',
-    '#14b8a6', '#046b6b', '#3a8fa5', '#0c7a5c',
-    '#1f6e86', '#17a394',
+    '#14b8a6', '#4d9fff', '#f27bb5', '#9b8cff',
+    '#7ccf4a', '#22c3e6', '#ff9466', '#c58af0',
+    '#2f9e8f', '#8fb4d9',
   ];
   return ramp[((index % ramp.length) + ramp.length) % ramp.length];
 }

@@ -7,14 +7,15 @@
  *
  * Drawn on the same canvas as the tiles rather than as DOM markers — a hundred
  * absolutely-positioned elements re-laid-out on every pan is exactly the cost
- * this avoids.
+ * this avoids. The route lines and the heatmap go into the map's still layer;
+ * pins, vehicles and the direction arrows are drawn over it.
  */
 
 import { RENDER } from '../config.js';
 import {
   C, withAlpha, vehicleColor, onImagery, PRIORITY_COLOR, STATUS_COLOR, CARBON_RAMP,
 } from './palette.js';
-import { haversineKm } from './mercator.js';
+import { haversineKm, project } from './mercator.js';
 import { clamp } from '../util/math.js';
 
 const frac = (v) => v - Math.floor(v);
@@ -29,50 +30,51 @@ export function installOverlays(map, store) {
   const ink = () => onImagery(map.provider?.theme ?? 'imagery');
   const on = (key) => !!store.layers[key];
 
+  /** What is moving? The map draws nothing at all when the answer is null. */
+  map.motion = () => {
+    const now = performance.now();
+    if (map.sweep || map.reveal || (map.stepFocus && now - map.stepFocus.at < 400)) return 'full';
+    if (store.isPersonal) return null;
+    if (store.speedMultiplier > 0) return 'full';
+    if (map.reducedMotion) return null;
+    if (on('routes') && store.plan?.routes.some((r) => r.orderIds.length && !r.allDelivered)) return 'ambient';
+    if (on('incidents') && (store.matrix.incidents.length || store.pendingScenario.incidents.length)) return 'ambient';
+    if (on('vehicles') && store.vehicles.some((v) => v.status === 'delayed' || !v.available)) return 'ambient';
+    if (on('deliveries') && store.orders.some((o) => o.priority === 'critical' && o.status !== 'delivered')) return 'ambient';
+    return null;
+  };
+
   /* ---------------------------------------------------------- routes */
 
-  map.addOverlay((ctx, view) => {
-    if (!on('routes') || !store.plan) return;
+  const focusOf = (r) => {
     const sel = store.selection;
-    const routes = store.plan.routes.filter((r) => r.orderIds.length);
-    const focusOf = (r) => (sel.kind === 'route' && sel.id === r.id)
+    return (sel.kind === 'route' && sel.id === r.id)
       || (sel.kind === 'vehicle' && sel.id === r.vehicleId)
       || (sel.kind === 'order' && r.orderIds.includes(sel.id));
-    const anyFocus = routes.some(focusOf);
+  };
+  // The selected route is gold. Every other route wears its vehicle's colour.
+  const colourOf = (r, focused) => (focused ? C.gold
+    : vehicleColor(Math.max(0, store.vehicles.findIndex((v) => v.id === r.vehicleId))));
 
+  function eachRoute(draw) {
+    if (!on('routes') || !store.plan) return;
+    const routes = store.plan.routes.filter((r) => r.orderIds.length);
+    const anyFocus = routes.some(focusOf);
     // Unfocused first so the selected route always sits on top.
-    for (const pass of [0, 1]) {
+    for (const pass of [false, true]) {
       for (const r of routes) {
         const focused = focusOf(r);
-        if ((pass === 0) === focused) continue;
-        drawRoute(ctx, view, r, {
-          focused,
-          dimmed: anyFocus && !focused,
-          index: store.vehicles.findIndex((v) => v.id === r.vehicleId),
-          ik: ink(),
-        });
+        if (focused === pass) draw(r, focused, anyFocus && !focused);
       }
     }
-  });
+  }
 
-  function drawRoute(ctx, view, route, { focused, dimmed, index, ik }) {
-    const path = route.path && route.path.length > 1
-      ? route.path
-      : routeWaypoints(route, store);
-    if (path.length < 2) return;
+  map.addBaseOverlay((ctx, view) => eachRoute((r, focused, dimmed) => drawRoute(ctx, view, r, focused, dimmed)));
 
-    const pts = [];
-    let visible = false;
-    for (const p of path) {
-      const s = view.toScreen(p.lon, p.lat);
-      pts.push(s);
-      if (!visible && s.x > -200 && s.y > -200 && s.x < view.width + 200 && s.y < view.height + 200) visible = true;
-    }
-    if (!visible) return;
+  function drawRoute(ctx, view, route, focused, dimmed) {
+    const pts = screenLine(view, route.path?.length > 1 ? route.path : routeWaypoints(route, store));
+    if (!pts) return;
 
-    // The selected route is gold. Everything else is a member of the teal
-    // fleet ramp: one system, distinguishable members.
-    const colour = focused ? C.gold : vehicleColor(index < 0 ? 0 : index);
     // A route the motion layer has just flagged as changed: see
     // animateRouteChange() in ui/motion.js. Presentation only — the plan is
     // already published and readable in the tables before this runs.
@@ -80,73 +82,65 @@ export function installOverlays(map, store) {
       ? clamp((map.highlight.until - performance.now()) / map.highlight.duration, 0, 1)
       : 0;
     const w = clamp(view.zoom - 7, 1, 5) * view.dpr;
-    const alpha = dimmed ? 0.2 : focused ? 1 : 0.82;
-
     const grow = revealProgress(map);
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    ctx.globalAlpha = dimmed ? 0.28 : 1;
+    trace(ctx, pts, grow);
+    const stroke = (style, width) => { ctx.strokeStyle = style; ctx.lineWidth = width; ctx.stroke(); };
 
     // A casing keeps the line readable over busy cartography and over imagery.
-    trace(ctx, pts, grow);
-    ctx.strokeStyle = ik.dark ? 'rgba(6,22,32,.5)' : 'rgba(255,255,255,.78)';
-    ctx.lineWidth = w * (focused ? 3.6 : 2.7);
-    ctx.stroke();
-
-    if (flagged > 0) {
-      trace(ctx, pts, grow);
-      ctx.strokeStyle = withAlpha(C.goldBright, 0.55 * flagged);
-      ctx.lineWidth = w * (3 + 5 * flagged);
-      ctx.stroke();
-    }
-
-    if (focused) {
-      // A second, softer gold halo: the selected route should be findable at a
-      // glance without being the only thing you can see.
-      trace(ctx, pts, grow);
-      ctx.strokeStyle = withAlpha(C.goldBright, 0.3);
-      ctx.lineWidth = w * 5.2;
-      ctx.stroke();
-    }
-
-    trace(ctx, pts, grow);
-    ctx.strokeStyle = withAlpha(colour, alpha);
-    ctx.lineWidth = w * (focused ? 2.1 : 1.5);
-    ctx.stroke();
-
-    // Directional flow — the one animation that carries information.
-    if (!dimmed && !view.reducedMotion && !route.allDelivered) {
-      trace(ctx, pts);
-      const dash = Math.max(9, w * 6);
-      ctx.setLineDash([dash * 0.4, dash * 1.7]);
-      ctx.lineDashOffset = -(view.time * 60 * RENDER.flowSpeed * 14) % (dash * 2.1);
-      ctx.strokeStyle = withAlpha(focused ? '#ffffff' : (ik.dark ? '#ffffff' : C.ink), focused ? 0.95 : 0.5);
-      ctx.lineWidth = w * 0.8;
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+    stroke(ink().dark ? 'rgba(4,18,27,.72)' : 'rgba(255,255,255,.86)', w * (focused ? 3.7 : 2.9));
+    if (flagged > 0) stroke(withAlpha(C.goldBright, 0.55 * flagged), w * (3 + 5 * flagged));
+    // A second, softer gold halo: the selected route should be findable at a
+    // glance without being the only thing you can see.
+    if (focused) stroke(withAlpha(C.goldBright, 0.35), w * 5.4);
+    stroke(focused ? C.goldBright : colourOf(route, false), w * (focused ? 2.2 : 1.7));
 
     // A dashed line means the geometry is a straight-line estimate, not a
     // real road path — the map should never imply precision it does not have.
     if (route.geometryEstimated && !route.path) {
-      trace(ctx, pts);
       ctx.setLineDash([4 * view.dpr, 5 * view.dpr]);
-      ctx.strokeStyle = withAlpha(C.gold, 0.8);
-      ctx.lineWidth = w * 0.7;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      stroke(withAlpha(C.gold, 0.8), w * 0.7);
     }
     ctx.restore();
   }
 
+  // Direction of travel — the one ambient animation that carries information.
+  // Small arrows gliding along the road, all of a route's drawn in one stroke.
+  map.addOverlay((ctx, view) => {
+    if (map.reveal) return;
+    const gap = 74 * view.dpr;
+    const w = clamp(view.zoom - 7, 1, 5) * view.dpr;
+    const size = Math.max(3 * view.dpr, w * 0.95);
+    const shift = view.reducedMotion ? gap / 2 : (view.time * RENDER.flowSpeed * 380 * view.dpr) % gap;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    eachRoute((r, focused, dimmed) => {
+      if (dimmed || r.allDelivered) return;
+      const pts = screenLine(view, r.path?.length > 1 ? r.path : routeWaypoints(r, store));
+      if (!pts) return;
+      arrows(ctx, pts, gap, shift, size, view);
+      ctx.strokeStyle = 'rgba(4,18,27,.55)';
+      ctx.lineWidth = Math.max(2.6 * view.dpr, w * 1.1);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.5 * view.dpr, w * 0.6);
+      ctx.stroke();
+    });
+    ctx.restore();
+  });
+
   /* ------------------------------------------------------- heatmap */
 
   const heat = document.createElement('canvas');
-  const heatCtx = heat.getContext('2d');
+  const heatCtx = heat.getContext('2d', { willReadFrequently: true });
   let heatKey = null;
 
-  map.addOverlay((ctx, view) => {
+  map.addBaseOverlay((ctx, view) => {
     if (!on('emissions') || !store.plan) return;
     const key = `${view.centre.lon.toFixed(4)}|${view.centre.lat.toFixed(4)}|${view.zoom.toFixed(3)}|${store.plan.id}|${view.width}`;
     if (key !== heatKey) {
@@ -265,7 +259,9 @@ export function installOverlays(map, store) {
     if (!on('deliveries')) return;
     const ik = ink();
     const sel = store.selection;
-    const r = clamp((view.zoom - 8) * 1.6, 3.5, 8) * view.dpr;
+    const r = clamp((view.zoom - 8) * 1.6, 4, 9.5) * view.dpr;
+    const numbered = r >= 7.5 * view.dpr;
+    const place = numbered ? visitOrder() : null;
 
     for (const o of store.orders) {
       const s = view.toScreen(o.lon, o.lat);
@@ -296,6 +292,14 @@ export function installOverlays(map, store) {
       ctx.lineWidth = (selected ? 3 : 2) * view.dpr;
       ctx.stroke();
 
+      if (!delivered && place?.has(o.id)) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${r * 1.12}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(place.get(o.id), s.x, s.y + r * 0.06);
+      }
+
       if (delivered) {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.8 * view.dpr;
@@ -313,13 +317,24 @@ export function installOverlays(map, store) {
     }
   });
 
+  // Which visit is this, first or fifth? Worked out once per plan.
+  let visitPlan = null, visits = new Map();
+  function visitOrder() {
+    if (visitPlan !== store.plan) {
+      visitPlan = store.plan;
+      visits = new Map();
+      for (const rt of store.plan?.routes || []) rt.stops.forEach((st, i) => visits.set(st.orderId, String(i + 1)));
+    }
+    return visits;
+  }
+
   /* ------------------------------------------------------- vehicles */
 
   map.addOverlay((ctx, view) => {
     if (!on('vehicles')) return;
     const ik = ink();
     const sel = store.selection;
-    const size = clamp((view.zoom - 7) * 2.2, 7, 16) * view.dpr;
+    const size = clamp((view.zoom - 7) * 2.6, 9, 18) * view.dpr;
 
     store.vehicles.forEach((v, i) => {
       if (v.lon == null || v.lat == null) return;
@@ -347,17 +362,7 @@ export function installOverlays(map, store) {
       ctx.translate(s.x, s.y);
       // Heading is a compass bearing; canvas rotation is from the +x axis.
       ctx.rotate((v.heading || 0) - Math.PI / 2);
-      ctx.beginPath();
-      ctx.moveTo(size * 1.1, 0);
-      ctx.lineTo(-size * 0.72, size * 0.74);
-      ctx.lineTo(-size * 0.3, 0);
-      ctx.lineTo(-size * 0.72, -size * 0.74);
-      ctx.closePath();
-      ctx.fillStyle = colour;
-      ctx.fill();
-      ctx.strokeStyle = selected ? C.gold : ik.pinStroke;
-      ctx.lineWidth = (selected ? 2.6 : 1.6) * view.dpr;
-      ctx.stroke();
+      drawVan(ctx, size, colour, selected ? C.goldBright : ik.pinStroke, (selected ? 2.6 : 1.7) * view.dpr);
       ctx.restore();
 
       if (on('labels') && (view.zoom > 11 || selected)) {
@@ -388,8 +393,8 @@ export function installOverlays(map, store) {
       for (const t of trip.trips) {
         const isChosen = t.id === chosenId;
         if ((pass === 0) === isChosen) continue;
-        const pts = t.points.map((pt) => view.toScreen(pt.lon, pt.lat));
-        if (pts.length < 2) continue;
+        const pts = screenLine(view, t.points);
+        if (!pts) continue;
 
         // The chosen line is traced; the others simply arrive, slightly later.
         const grow = isChosen ? p : 1;
@@ -530,14 +535,10 @@ export function installOverlays(map, store) {
       for (const d of store.depots) if (near(d.lon, d.lat)) return { kind: 'depot', id: d.id };
     }
     if (on('routes') && store.plan) {
-      // Route picking uses a geographic tolerance so it behaves the same at
-      // every zoom level.
-      const tolKm = map.kmPerPixel() * tolPx * 0.8;
       for (const r of store.plan.routes) {
-        const path = r.path || routeWaypoints(r, store);
-        for (let i = 1; i < path.length; i++) {
-          const a = view.toScreen(path[i - 1].lon, path[i - 1].lat);
-          const b = view.toScreen(path[i].lon, path[i].lat);
+        const pts = screenLine(view, r.path || routeWaypoints(r, store)) || [];
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i];
           if (segmentDistance(x, y, a.x, a.y, b.x, b.y) <= tolPx * 0.7) return { kind: 'route', id: r.id };
         }
       }
@@ -547,6 +548,88 @@ export function installOverlays(map, store) {
 }
 
 /* ------------------------------------------------------------------ */
+
+/**
+ * A line of {lon, lat} points as screen points, or null when it is off screen.
+ *
+ * The projection is worked out once per line and kept, so a new frame costs a
+ * multiply and an add per point. Points closer than a pixel are dropped, and
+ * the result is reused until the view changes.
+ */
+const projected = new WeakMap();
+export function screenLine(view, path) {
+  if (path.length < 2) return null;
+  let line = projected.get(path);
+  if (!line || line.count !== path.length) {
+    const xy = new Float64Array(path.length * 2);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    path.forEach((pt, i) => {
+      const { x, y } = project(pt.lon, pt.lat);
+      xy[i * 2] = x; xy[i * 2 + 1] = y;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    });
+    line = { count: path.length, xy, x0, x1, y0, y1 };
+    projected.set(path, line);
+  }
+  const { k, ox, oy, width, height } = view;
+  if (line.k === k && line.ox === ox && line.oy === oy && line.width === width && line.height === height) return line.pts;
+  Object.assign(line, { k, ox, oy, width, height, pts: null });
+  const pad = 200;
+  if (line.x1 * k + ox < -pad || line.x0 * k + ox > width + pad
+    || line.y1 * k + oy < -pad || line.y0 * k + oy > height + pad) return null;
+
+  const pts = [];
+  const last = path.length - 1;
+  let px = Infinity, py = Infinity;
+  for (let i = 0; i <= last; i++) {
+    const x = line.xy[i * 2] * k + ox, y = line.xy[i * 2 + 1] * k + oy;
+    if (i < last && Math.abs(x - px) < 1 && Math.abs(y - py) < 1) continue;
+    pts.push({ x, y });
+    px = x; py = y;
+  }
+  line.pts = pts;
+  return pts;
+}
+
+/** One path holding a small arrow every `gap` pixels along a line. */
+function arrows(ctx, pts, gap, shift, size, view) {
+  ctx.beginPath();
+  let next = shift, run = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    if (!len) continue;
+    const ux = dx / len, uy = dy / len;
+    while (next <= run + len) {
+      const t = next - run;
+      const x = a.x + ux * t, y = a.y + uy * t;
+      next += gap;
+      if (x < -size || y < -size || x > view.width + size || y > view.height + size) continue;
+      const bx = x - ux * size * 0.6, by = y - uy * size * 0.6;
+      ctx.moveTo(bx - uy * size * 0.62, by + ux * size * 0.62);
+      ctx.lineTo(x + ux * size * 0.2, y + uy * size * 0.2);
+      ctx.lineTo(bx + uy * size * 0.62, by - ux * size * 0.62);
+    }
+    run += len;
+  }
+}
+
+/** A delivery van seen from above, pointing along +x. */
+function drawVan(ctx, size, colour, outline, lineWidth) {
+  const L = size * 1.18, W = size * 0.6;
+  ctx.fillStyle = 'rgba(4,18,27,.35)';
+  ctx.beginPath(); ctx.roundRect(-L - lineWidth, -W - lineWidth, 2 * (L + lineWidth), 2 * (W + lineWidth), size * 0.36); ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(-L, -W, L * 2, W * 2, [size * 0.16, size * 0.42, size * 0.42, size * 0.16]);
+  ctx.fillStyle = colour; ctx.fill();
+  ctx.strokeStyle = outline; ctx.lineWidth = lineWidth; ctx.stroke();
+  // Windscreen, then the line where the cab meets the load.
+  ctx.fillStyle = 'rgba(6,24,34,.82)';
+  ctx.beginPath(); ctx.roundRect(L * 0.42, -W * 0.7, L * 0.27, W * 1.4, size * 0.1); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.28)';
+  ctx.fillRect(-L * 0.78, -W * 0.62, L * 0.98, W * 1.24);
+}
 
 function routeWaypoints(route, store) {
   const depot = store.depotsById.get(route.depotId);

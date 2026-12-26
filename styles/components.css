@@ -621,7 +621,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: var(--ring
 .map-tip {
   position: absolute; z-index: 6;
   pointer-events: none;
-  background: var(--glass); backdrop-filter: var(--blur);
+  background: var(--glass);
   border: 1px solid var(--glass-line);
   border-radius: var(--r-sm);
   padding: 8px 11px;

@@ -272,6 +272,8 @@ export function mapPage(store, map) {
 
   const renderInspector = raf1(() => {
     const sel = store.selection;
+    // On a small screen the panel lies over the map, so it only opens for something.
+    inspector.dataset.idle = String(!sel.kind);
     if (!sel.kind) { mount(inspector, inspectorIdle()); return; }
     if (sel.kind === 'vehicle') mount(inspector, vehicleCard(sel.id));
     else if (sel.kind === 'order') mount(inspector, orderCard(sel.id));
@@ -482,6 +484,14 @@ export function mapPage(store, map) {
   on(EV.SETTINGS_CHANGED, renderAttrib);
   on(EV.FLEET_TICK, throttle(() => { renderStatus(); renderTip(); }, 250));
   on(EV.FLEET_TICK, throttle(renderInspector, 1000));
+  // The zoom readout follows the map, not only the clock.
+  let shownZoom = map.zoom, checkedAt = 0;
+  map.onFrame((now) => {
+    if (now - checkedAt < 250 || map.zoom === shownZoom) return;
+    checkedAt = now;
+    shownZoom = map.zoom;
+    renderStatus();
+  });
 
   renderHero(); renderStatus(); renderInspector(); renderAttrib();
 

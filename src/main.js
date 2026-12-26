@@ -64,14 +64,15 @@ async function boot() {
   map.start();
 
   // The map is a view: it must repaint whenever anything it draws changes.
-  for (const evt of [EV.PLAN_CHANGED, EV.ENTITIES_CHANGED, EV.SELECT, EV.HOVER,
+  on(EV.HOVER, () => map.repaint());
+  on(EV.FLEET_TICK, () => map.repaint());
+  for (const evt of [EV.PLAN_CHANGED, EV.ENTITIES_CHANGED, EV.SELECT,
     EV.LAYERS_CHANGED, EV.SCENARIO_CHANGED, EV.ORDERS_CHANGED, EV.TRIP_CHANGED, EV.MODE_CHANGED]) {
     on(evt, () => map.invalidate());
   }
   // The store owns the clock; the map loop is what advances it.
   let lastTick = performance.now();
-  map.addOverlay(() => {
-    const now = performance.now();
+  map.onFrame((now) => {
     store.tick(Math.min((now - lastTick) / 1000, 0.25));
     lastTick = now;
   });

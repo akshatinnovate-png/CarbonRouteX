@@ -24,7 +24,9 @@ import { departureSweep, evaluateTrip } from '../src/engines/personal.js';
 import { speedFactor } from '../src/engines/energy.js';
 import { Store } from '../src/core/store.js';
 import { demoWorkspace } from '../src/core/demo.js';
-import { decodePolyline, haversineKm } from '../src/render/mercator.js';
+import { TILE_SIZE, decodePolyline, haversineKm, project } from '../src/render/mercator.js';
+import { screenLine } from '../src/render/overlays.js';
+import { C, vehicleColor } from '../src/render/palette.js';
 import { readFileSync } from 'node:fs';
 
 const W = normaliseWeights(PRESETS.balanced);
@@ -565,6 +567,36 @@ suite('The Van Diary', () => {
     const keys = (o) => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? keys(v).map((x) => `${k}.${x}`) : [k]));
     equal(keys(DIARY.en).join(), keys(DIARY.hi).join());
     assert(DIARY.en.limits !== TEXT.en.limits && DIARY.hi.limits !== TEXT.hi.limits);
+  });
+});
+
+suite('a map that keeps up', () => {
+  const at = (zoom, shift = 0) => {
+    const k = TILE_SIZE * 2 ** zoom, c = project(86.2, 22.8);
+    return { k, ox: Math.round(720 - c.x * k) + shift, oy: Math.round(405 - c.y * k), width: 1440, height: 810 };
+  };
+  const line = Array.from({ length: 400 }, (_, i) => ({ lon: 86.1 + i * 0.0005, lat: 22.8 + Math.sin(i / 20) * 0.02 }));
+  test('a route line lands where the map says, and both ends survive thinning', () => {
+    const v = at(11), pts = screenLine(v, line);
+    assert(pts.length < line.length, 'points under a pixel apart are dropped');
+    for (const [got, want] of [[pts[0], line[0]], [pts[pts.length - 1], line[line.length - 1]]]) {
+      const p = project(want.lon, want.lat);
+      close(got.x, p.x * v.k + v.ox, 1e-6); close(got.y, p.y * v.k + v.oy, 1e-6);
+    }
+  });
+  test('the same view reuses the line, a new view or a longer line does not', () => {
+    const a = screenLine(at(11), line);
+    assert(screenLine(at(11), line) === a);
+    const b = screenLine(at(11, 40), line);
+    assert(b !== a); close(b[0].x - a[0].x, 40, 1e-6);
+    line.push({ lon: 86.4, lat: 22.9 });
+    assert(screenLine(at(11, 40), line) !== b);
+    equal(screenLine(at(11, 90000), line), null);
+  });
+  test('ten vehicles get ten colours, none of them the warning or selection colour', () => {
+    const colours = Array.from({ length: 10 }, (_, i) => vehicleColor(i));
+    equal(new Set(colours).size, 10);
+    assert(![C.gold, C.goldBright, C.danger].some((c) => colours.includes(c)));
   });
 });
 

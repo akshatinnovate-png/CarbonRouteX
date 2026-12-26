@@ -312,6 +312,26 @@ if (await dates.count() >= 2) {
 }
 await shot('15-orders-multiday');
 
+log('\n== MAP WORK ==');
+{
+  const count = () => page.evaluate(async () => {
+    const { map } = window.CarbonRoute;
+    const a = [map.draws, map.basePaints];
+    await new Promise((r) => { setTimeout(r, 1000); });
+    return { draws: map.draws - a[0], base: map.basePaints - a[1] };
+  });
+  await page.evaluate(() => { window.CarbonRoute.store.setSpeed(0); window.CarbonRoute.shell.show('analytics'); });
+  await page.waitForTimeout(600);
+  const away = await count();
+  log('  frames drawn behind another tab:', away.draws);
+  if (away.draws) errors.push('the map draws while another tab is showing');
+  await page.evaluate(() => window.CarbonRoute.shell.show('map'));
+  await page.waitForTimeout(2500);
+  const still = await count();
+  log('  full repaints of a still map:', still.base);
+  if (still.base) errors.push('a still map keeps repainting');
+}
+
 /* ---------------------------------------------------- mobile */
 log('\n== MOBILE ==');
 await page.setViewportSize({ width: 390, height: 844 });

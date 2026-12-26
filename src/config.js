@@ -10,7 +10,7 @@
 export const APP = {
   name: 'CarbonRoute',
   tagline: 'Logistics Intelligence',
-  version: '3.3.0',
+  version: '3.4.0',
   currency: '₹', // INR
   /** Where the map opens before the operator has chosen an operating region. */
   defaultRegion: { label: 'Hyderabad, India', lon: 78.4867, lat: 17.385, zoom: 11 },

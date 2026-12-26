@@ -88,7 +88,9 @@ Nothing here is a simulation of geography.
   All of it is drawn by a hand-written slippy-map renderer in
   `src/render/tileMap.js`: Web Mercator projection, per-layer LRU tile cache,
   in-flight de-duplication, and parent-tile upscaling so zooming never flashes
-  empty grey. Marks drawn over imagery carry halos and casings chosen from the
+  empty grey. Tiles and route lines are painted once into a still layer; a drag
+  slides it, a zoom stretches it, and nothing at all is drawn while another tab
+  is showing. On a sharp screen the imagery is loaded one level deeper. Marks drawn over imagery carry halos and casings chosen from the
   basemap in use (`onImagery()` in `src/render/palette.js`), because a route can
   cross dark water and bright rooftops inside a single frame.
 - **Routing** — [OSRM](https://project-osrm.org/) over real OSM road geometry.
@@ -274,7 +276,8 @@ clock; `?` shows the rest. Shortcuts are ignored while you are typing.
 ## Brand and motion
 
 **White, teal and gold.** White carries the product. Teal means the system
-working — active states, primary actions, live routes. Gold is the colour of
+working — active states, primary actions, depots. On the map each vehicle also
+has a colour of its own, so two routes can be told apart. Gold is the colour of
 significance and is deliberately rare: the selected route, the winning number in
 a comparison, the optimised result. If gold were everywhere it would mean
 nothing. Deep navy appears only as type, as contrast, and over imagery. The
@@ -599,7 +602,7 @@ them — the public instances are rate-limited and offer no uptime guarantee.
 
 ```bash
 node tests/engines.test.mjs     # 103 tests: every engine
-node tests/defence.test.mjs     # 60 tests: every flaw fixed for v3, the EV Switch Report, charging stops, the 2-minute check and the Van Diary
+node tests/defence.test.mjs     # 63 tests: every flaw fixed for v3, the EV Switch Report, charging stops, the 2-minute check, the Van Diary and map drawing
 node bench/exact.mjs            # the optimiser against every possible plan
 node bench/run.mjs              # against published problems
 node bench/value.mjs            # what weighing carbon is worth
@@ -810,7 +813,7 @@ This product makes claims about time, money and carbon. The rules it holds itsel
 **Why no mapping library?** The overlay — routes, vehicles, heatmap — is already
 canvas work, and compositing it into the same context as the tiles avoids a second
 rendering stack and the DOM-marker cost that comes with it. It also keeps the app
-dependency-free and installable offline. `tileMap.js` is ~450 lines.
+dependency-free and installable offline. `tileMap.js` is under 800 lines.
 
 **Why no framework?** The hot path is a 60 fps canvas renderer next to an optimiser
 doing tens of thousands of route evaluations. A virtual DOM buys nothing there and
