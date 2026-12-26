@@ -30,7 +30,7 @@ form details > * + * { margin-top: 16px; }
 .answer[data-tone="keep"] { border-color: var(--teal); }
 .answer[data-tone="cannot"] { border-color: var(--danger); }
 .numbers { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 20px 0; }
-.numbers div { display: grid; }
+.numbers div { display: grid; align-content: start; }
 .numbers b { font-size: 21px; color: var(--ink); }
 .numbers span { font-size: 13.5px; line-height: 1.4; color: var(--text-dim); }
 .answer .warn { margin: 14px 0; padding-left: 12px; border-left: 3px solid var(--copper); font-size: 14.5px; }

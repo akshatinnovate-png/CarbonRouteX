@@ -6,6 +6,9 @@
  */
 import './harness.mjs';
 import { suite, test, run, assert, equal, close, greater, atMost } from './harness.mjs';
+import { diaryReport, exampleEntries, measureFuel, putEntry, readCsv, readDate, readEntry, writeCsv } from '../src/engines/diary.js';
+import { readState } from '../src/diary.js';
+import { DIARY } from '../src/diary-text.js';
 import { chargeMinutes, findCharger, readPlace } from '../src/engines/charging.js';
 import { world, bruteForce } from '../bench/exact.mjs';
 import { ENERGY, GRID, OPTIMIZER, PRESETS, SOURCES, VEHICLE_TYPES, gridCurve } from '../src/config.js';
@@ -485,6 +488,83 @@ suite('The 2-minute check', () => {
       for (const l of ['en', 'hi']) { const s = TEXT[l].answer(r, a); assert(s.title && !/undefined|NaN|Infinity/.test(s.title + s.text)); }
     }
     equal([...seen].sort().join(), 'cannot,close,keep,switch');
+  });
+});
+
+suite('The Van Diary', () => {
+  const TODAY = '2026-12-26';
+  const van = (entries, x = {}) => ({ carrier: 'diesel', days: 26, years: 5, rate: 10, mode: 'new', ...defaultInputs('diesel_van'), entries, ...x });
+  const day = (i) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
+  const same = (n, km, load, kmpl = 14, price = 100) => Array.from({ length: n }, (_, i) => ({
+    date: day(i), km, load, ...(i % 5 === 0 ? { litres: (km * 5) / kmpl, rupees: ((km * 5) / kmpl) * price, full: true } : {}),
+  }));
+
+  test('identical days give the same answer as the 2-minute check', () => {
+    const { diesel } = ENERGY.pricePerUnit;
+    const r = diaryReport(van(same(21, 70, 600, 14, diesel)));
+    const q = quickCheck({ ...van([]), km: 70, load: 600, fuelSpend: (70 / 14) * diesel * 26 });
+    close(r.perMonth, q.perMonth, 1e-6); close(r.maxPrice, q.maxPrice, 1e-3); close(r.co2PerYear, q.co2PerYear, 1e-3);
+    equal(r.verdict, q.verdict);
+    close(r.range[0], r.range[1], 1e-6);
+  });
+  test('mileage comes from full tank to full tank', () => {
+    const f = (litres, full) => ({ litres, rupees: litres * 100, full });
+    const e = [{ date: day(0), km: 500, load: 1, ...f(9, true) }, { date: day(1), km: 100, load: 1 }, { date: day(2), km: 50, load: 1, ...f(5, false) },
+      { date: day(3), km: 130, load: 1, ...f(15, true) }, { date: day(4), km: 400, load: 1, ...f(3, false) }];
+    const m = measureFuel(e);
+    equal(m.km, 280); equal(m.litres, 20); close(m.kmPerUnit, 14, 1e-9);
+    equal(measureFuel(e.slice(1)).kmPerUnit, undefined);
+  });
+  test('it says nothing until it has seen enough', () => {
+    equal(diaryReport(van([])).ready, false);
+    equal(diaryReport(van(same(6, 70, 600))).ready, false);
+    equal(diaryReport(van(same(20, 70, 600).map(({ date, km, load }) => ({ date, km, load })))).ready, false);
+    assert(diaryReport(van(same(7, 70, 600))).early && !diaryReport(van(same(14, 70, 600))).early);
+  });
+  test('one overloaded day is a no, and days off do not count as work', () => {
+    const e = same(14, 90, 600); e[3].load = 1100;
+    const r = diaryReport(van(e));
+    equal(r.verdict, 'cannot'); equal(r.heavy, 1);
+    const rest = same(14, 90, 600); rest[4].km = 0;
+    equal(diaryReport(van(rest)).worked, 13);
+  });
+  test('the likely range holds the average, and is the same each time', () => {
+    const r = diaryReport(van(exampleEntries(TODAY)));
+    assert(r.ready && !r.early && r.range[0] < r.perMonth && r.perMonth < r.range[1]);
+    equal(r.range.join(), diaryReport(van(exampleEntries(TODAY))).range.join());
+    close(r.rows.reduce((a, x) => a + x.saved, 0) / r.rows.length * 26, r.perMonth, 1e-6);
+  });
+  test('impossible days are refused', () => {
+    equal(readDate('29/02/2028'), '2028-02-29');
+    for (const d of ['31/02/2026', '2026-13-01', '', null, 'today', '1/1/26']) equal(readDate(d), null);
+    const ok = { date: TODAY, km: '60', load: '1,000', litres: '10', rupees: '₹950', full: 'Yes' };
+    equal(readEntry(ok, TODAY).entry.load, 1000); equal(readEntry(ok, TODAY).entry.full, true);
+    for (const [x, error] of [[{ date: '2026-12-27' }, 'date'], [{ km: -1 }, 'km'], [{ km: '' }, 'km'], [{ load: 'heavy' }, 'load'], [{ litres: '' }, 'litres'],
+      [{ rupees: '' }, 'rupees'], [{ rupees: 95 }, 'price'], [{ km: Infinity }, 'km']]) equal(readEntry({ ...ok, ...x }, TODAY).error, error);
+  });
+  test('a sheet comes back exactly as it went out, and bad lines are named', () => {
+    const e = exampleEntries(TODAY);
+    const back = readCsv(writeCsv(e), TODAY);
+    equal(back.bad.length, 0); equal(back.entries.length, e.length);
+    close(diaryReport(van(back.entries)).perMonth, diaryReport(van(e)).perMonth, 1e-9);
+    const mixed = readCsv('\uFEFFLoad;Date;KM\n500;25/12/2026;80\n\n500;40/12/2026;80\n1,200;24/12/2026;80', TODAY);
+    equal(mixed.entries.length, 1); equal(mixed.bad.join(), '4,5');
+    equal(readCsv('hello', TODAY).bad.join(), '1');
+    equal(putEntry(putEntry([], { date: TODAY, km: 1 }), { date: TODAY, km: 2 }).length, 1);
+  });
+  test('damaged saved data never stops the page', () => {
+    for (const raw of [null, '', '{', '[]', '5', '{"vans":5}', '{"vans":[null,3]}', '{"current":9,"vans":[{"entries":[null,{"date":"x"}],"evPrice":"free","carrier":"__proto__"}]}']) {
+      const s = readState(raw);
+      assert(s.vans[s.current] && s.vans[s.current].entries.length === 0 && s.vans[s.current].carrier === 'diesel');
+    }
+    const s = { lang: 'hi', current: 1, vans: [van([]), { ...van(exampleEntries(TODAY)), name: 'JH05' }] };
+    const r = readState(JSON.stringify(s));
+    equal(r.current, 1); equal(r.vans[1].name, 'JH05'); equal(JSON.stringify(r.vans[1].entries), JSON.stringify(s.vans[1].entries));
+  });
+  test('the diary says everything in both languages', () => {
+    const keys = (o) => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? keys(v).map((x) => `${k}.${x}`) : [k]));
+    equal(keys(DIARY.en).join(), keys(DIARY.hi).join());
+    assert(DIARY.en.limits !== TEXT.en.limits && DIARY.hi.limits !== TEXT.hi.limits);
   });
 });
 

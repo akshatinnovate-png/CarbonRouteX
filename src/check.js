@@ -95,7 +95,7 @@ function start(host) {
           question('charger', { suffix: '₹', hint: t.hint.guess }),
           question('years'), question('rate', { suffix: '%' }))),
       answerHost,
-      el('footer', null, el('p', { text: t.limits }), el('p', { text: t.privacy }), el('p', null, el('a', { href: 'index.html', text: t.full }))));
+      el('footer', null, el('p', { text: t.limits }), el('p', { text: t.privacy }), el('p', null, el('a', { href: a.lang === 'hi' ? 'diary.html#hi' : 'diary.html', text: t.diary })), el('p', null, el('a', { href: 'index.html', text: t.full }))));
     renderAnswer();
   }
 

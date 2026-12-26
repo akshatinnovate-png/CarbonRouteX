@@ -104,6 +104,17 @@ refuses to answer without road distances.
 *Limits: nobody has visited this charger. The listing does not say which plug it has
 or whether it works today. Charging at half speed above 80% is our guess.*
 
+**The weakest number is the diesel mileage.** On the light day our model gives VAN 04
+about 12.5 km/L. At the listing price, if the real van does better than about
+14.4 km/L, the EV no longer pays back in five years. The listing for that diesel van
+says 17 to 22 km/L, though not loaded in town. So measure it before buying.
+
+**The Van Diary does that.** An owner logs each day's distance, load and fuel.
+Mileage is measured between full tanks, and every logged day is costed again with an
+e-Van, so nothing rests on one repeated day. It gives no answer before 7 working days
+and 2 full tanks. *Limits: the electric side is still modelled, at 25 km/h, and no
+real owner has used the diary yet.*
+
 We also checked the two e-Vans the heavy day already has. Planned for lowest cost,
 that fleet costs ₹7,405 a day. An all-diesel fleet costs ₹7,402. **On that day the
 two EVs save no money at all.** What they save there is carbon.

@@ -1,0 +1,44 @@
+/* The Van Diary, on top of the 2-minute check's styles. */
+.vans, .example { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 20px; }
+.vans select { flex: 1; min-width: 0; min-height: 48px; padding: 0 12px; font-size: 17px; font-weight: 600; color: var(--ink); background: var(--surface); border: 1.5px solid var(--line-strong); border-radius: var(--r-md); }
+.example { justify-content: space-between; padding: 12px 16px; border-radius: var(--r-md); background: var(--gold-wash); border: 1px solid var(--gold-soft); color: var(--gold-deep); font-weight: 600; }
+.example p { margin: 0; }
+.example button, .status button { min-height: 44px; font-weight: 600; color: var(--teal-deep); text-decoration: underline; }
+.day { padding: 20px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+.fuel { display: grid; gap: 18px; }
+.tick { grid-template-columns: 26px minmax(0, 1fr); align-items: center; min-height: 44px; cursor: pointer; }
+.tick input { width: 22px; height: 22px; accent-color: var(--teal-deep); }
+.tick small { grid-column: 2; }
+.save { min-height: 52px; border-radius: var(--r-md); font-size: 17px; font-weight: 600; color: #fff; background: var(--teal-deep); }
+.wrong, .status { margin: 0; font-size: 15px; }
+.wrong { color: var(--danger); }
+.wrong:empty, .status:empty { display: none; }
+.status { color: var(--success); }
+.status button { margin-left: 10px; }
+.quiet { min-height: 44px; padding: 0 12px; border-radius: var(--r-md); font-size: 14.5px; font-weight: 600; color: var(--teal-deep); background: var(--surface-3); }
+.try { width: 100%; margin-top: 14px; }
+.step { display: grid; gap: 6px; margin-top: 16px; font-weight: 600; }
+progress { width: 100%; height: 10px; accent-color: var(--teal); }
+.answer .basis { margin-bottom: 8px; font-size: 14px; color: var(--text-dim); }
+.small { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--text-dim); }
+button.share { width: 100%; }
+.share.plain { margin-top: 10px; color: var(--teal-deep); background: var(--surface); border: 1.5px solid var(--teal-deep); }
+.days, .setup, .files { margin-top: 28px; }
+.days h2 { margin: 0 0 10px; font-size: 22px; color: var(--ink); }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); }
+.days table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.days th, .days td { padding: 9px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.days th:first-child, .days td:first-child { text-align: left; }
+.days th { font-size: 12.5px; color: var(--text-dim); }
+.days td small { display: block; font-size: 12px; color: var(--muted); }
+.days td[data-up="true"] { color: var(--success); font-weight: 600; }
+.days td[data-up="false"] { color: var(--danger); font-weight: 600; }
+.act .quiet { margin-left: 6px; padding: 0 10px; font-size: 13px; }
+.files p { margin: 0; font-size: 14px; color: var(--text-dim); }
+@media print {
+  .day, .vans, .try, .setup, .files, .share, .choose, .act, .status { display: none !important; }
+  main { max-width: none; padding: 0; }
+  .answer { break-inside: avoid; }
+  .scroll { overflow: visible; }
+  tr { break-inside: avoid; }
+}
