@@ -173,6 +173,26 @@ export class OsrmService {
     }
   }
 
+  /**
+   * Real roads from every point to `place` and back again.
+   * @returns {Promise<null | { to: {seconds, metres}, from: {seconds, metres} }>}
+   *          null when only straight lines are available: too rough to use.
+   */
+  async roadsTo(place, points) {
+    const saved = this._packed(points);
+    const known = saved && this.pack.chargers?.find((c) => placeKey(c) === placeKey(place));
+    if (known) {
+      const pick = (side) => ({ seconds: saved.map((i) => side.seconds[i]), metres: saved.map((i) => side.metres[i]) });
+      return { to: pick(known.to), from: pick(known.from) };
+    }
+    const m = await this.matrix([place, ...points]);
+    if (m.estimated) return null;
+    return {
+      to: { seconds: m.durations.slice(1).map((r) => r[0]), metres: m.distances.slice(1).map((r) => r[0]) },
+      from: { seconds: m.durations[0].slice(1), metres: m.distances[0].slice(1) },
+    };
+  }
+
   /* ---------------------------------------------------------------- */
   /* Route geometry                                                    */
   /* ---------------------------------------------------------------- */

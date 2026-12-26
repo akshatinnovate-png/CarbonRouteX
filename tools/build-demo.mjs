@@ -9,6 +9,7 @@
  * cover every ordered pair of stops once.
  */
 import { writeFileSync } from 'node:fs';
+import { CHARGERS } from '../src/data/chargers.js';
 import { decodePolyline, encodePolyline } from '../src/render/mercator.js';
 
 const OSRM = 'https://router.project-osrm.org';
@@ -108,6 +109,19 @@ for (let s = 0; s < walk.length - 1; s += CHUNK) {
   await wait(1200);
 }
 
+// Roads to and from each listed charger near the demo, for the charging check.
+const chargers = [];
+for (const c of CHARGERS) {
+  const t = await get(`${OSRM}/table/v1/driving/${c.lon},${c.lat};${points.map((_, i) => at(i)).join(';')}?annotations=duration,distance`);
+  const column = (m) => m.slice(1).map((r) => Math.round(r[0])), row = (m) => m[0].slice(1).map(Math.round);
+  chargers.push({
+    lon: c.lon, lat: c.lat,
+    to: { seconds: column(t.durations), metres: column(t.distances) },
+    from: { seconds: row(t.durations), metres: row(t.distances) },
+  });
+  await wait(1200);
+}
+
 const missing = lines.flat().filter((l) => !l).length - n;
 if (missing) throw new Error(`${missing} pairs have no road`);
 const json = {
@@ -117,7 +131,7 @@ const json = {
   depot: DEPOT, stops: STOPS, fleet: FLEET,
   durations: table.durations.map((r) => r.map(Math.round)),
   distances: table.distances.map((r) => r.map(Math.round)),
-  lines,
+  chargers, lines,
 };
 writeFileSync(new URL('../src/data/jamshedpur.json', import.meta.url), JSON.stringify(json));
 console.log(`${n} places, ${n * (n - 1)} roads. Largest table/route distance mismatch: ${Math.round(worst)} m.`);

@@ -17,6 +17,7 @@ import {
   clearSession, clearWorkspace, storageAvailable, exportWorkspace, importWorkspace,
 } from './storage.js';
 import { fetchDemoPack } from './demo.js';
+import { CHARGERS } from '../data/chargers.js';
 import { planSwitch } from '../engines/switch.js';
 import { OsrmService } from '../services/osrm.js';
 import { GeocodeService, fallbackLabel } from '../services/geocode.js';
@@ -30,6 +31,8 @@ import { clock, clockSeconds, dur, kg, num, pct, isoDate, stamp } from '../util/
 import { haversineKm, pointAtFraction, polylineKm } from '../render/mercator.js';
 
 let uid = 0;
+/** Only chargers this close to a stop are worth asking the road service about. */
+const CHARGER_REACH_KM = 25;
 const nextId = (prefix) => `${prefix}-${Date.now().toString(36).toUpperCase()}${(uid++).toString(36)}`;
 
 /** Wall-clock minutes since midnight — what "leave now" means. */
@@ -694,7 +697,8 @@ export class Store {
         startMinutes: plan.meta?.startMinutes, chargePolicy: this.planEngine.chargePolicy,
         onProgress: (p) => { this.optimizeProgress = p; emit(EV.OPT_PROGRESS, p); },
       });
-      this.switchReport = report && { ...report, plan };
+      this.switchReport = report && { ...report, plan, chargers: [] };
+      if (report) await this.findChargers(this.switchReport);
       this.logEvent('optimize', 'EV Switch Report ready');
       return this.switchReport;
     } catch (err) {
@@ -706,6 +710,18 @@ export class Store {
       this.optimizeProgress = null;
       emit(EV.OPT_DONE, { plan: this.plan });
     }
+  }
+
+  /** Road distances to every charger near this day's stops, listed or added. */
+  async findChargers(report = this.switchReport) {
+    if (!report) return;
+    const { points } = this.matrix;
+    const near = (c) => points.some((p) => haversineKm(p.lon, p.lat, c.lon, c.lat) < CHARGER_REACH_KM);
+    const wanted = [...(this.settings.switchReport?.chargers ?? []), ...CHARGERS].filter(near);
+    const known = report.chargers;
+    report.chargers = await Promise.all(wanted.map(async (c) => (
+      known.find((k) => k.lon === c.lon && k.lat === c.lat && k.name === c.name && k.roads)
+      ?? { ...c, roads: await this.osrm.roadsTo(c, points) })));
   }
 
   selectCandidate(candidateId) {

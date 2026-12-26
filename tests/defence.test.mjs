@@ -6,6 +6,7 @@
  */
 import './harness.mjs';
 import { suite, test, run, assert, equal, close, greater, atMost } from './harness.mjs';
+import { chargeMinutes, findCharger, readPlace } from '../src/engines/charging.js';
 import { world, bruteForce } from '../bench/exact.mjs';
 import { ENERGY, GRID, OPTIMIZER, PRESETS, SOURCES, VEHICLE_TYPES, gridCurve } from '../src/config.js';
 import { gridIntensityAt, intensityAt, lossMultiplier, planCharge, priceAt } from '../src/engines/emissions.js';
@@ -406,6 +407,38 @@ suite('EV Switch Report', () => {
     assert((await verdicts('heavy')).every((v) => v === 'keep'), 'heavy goods: do not buy');
     assert((await verdicts('light')).includes('close'), 'light parcels: at the right price');
   }));
+
+  test('a charging stop keeps the battery and every promise', () => quiet(async () => {
+    const { report } = await get('light');
+    const o = report.options.map((x) => ({ ...x, inputs: { ...terms, ...defaultInputs(x.type) } }))
+      .map((x) => ({ ...x, ...judge(x, x.inputs) })).sort((a, b) => b.net - a.net)[0];
+    const stop = findCharger(o, report.chargers, o.inputs);
+    equal(stop.status, 'found');
+    assert(stop.from >= 0.1 && stop.to <= 1 && stop.to > stop.from, 'battery stays within its limits');
+    assert(stop.queue > 0, 'some queue can be afforded');
+    // A charger nobody could reach, and no charger at all, must not count.
+    const [c] = report.chargers, far = (side) => ({ ...side, metres: side.metres.map((m) => m + 9e4) });
+    equal(findCharger(o, [{ ...c, roads: { to: far(c.roads.to), from: far(c.roads.from) } }], o.inputs).status, 'none');
+    // Straight lines once made a 20 km detour look like 1 km. No roads, no answer.
+    equal(findCharger(o, [{ ...c, roads: null }], o.inputs).status, 'unknown');
+    const leg = o.ev.legs[stop.afterStop];
+    close(stop.detourKm, Math.max(0, (c.roads.to.metres[leg.fromIdx] + c.roads.from.metres[leg.toIdx]) / 1000 - leg.km), 1e-9);
+    equal(findCharger(o, [], o.inputs).status, 'none');
+    // Every order due before the van could finish charging: the stop must be refused.
+    const strict = { ...o, ev: { ...o.ev, stops: o.ev.stops.map((s) => ({ ...s, deadline: s.serviceStart - (s.serviceStart > stop.arriveAt ? 200 : 0), late: 0 })) } };
+    equal(findCharger(strict, report.chargers, o.inputs).status, 'none');
+    // Money tighter than the wait leaves no queue to spare.
+    equal(findCharger({ ...o, net: 0 }, report.chargers, o.inputs).queue <= stop.queue, true);
+    equal(findCharger({ ...o, blockers: ['x'] }, report.chargers, o.inputs), null);
+  }));
+
+  test('charging slows after 80%, and map positions are read safely', () => {
+    const van = VEHICLE_TYPES.ev_van;
+    close(chargeMinutes(0.1, 0.8, van), van.refuelMinutes, 1e-9);
+    close(chargeMinutes(0.8, 0.9, van), 2 * chargeMinutes(0.7, 0.8, van), 1e-9);
+    equal(readPlace('22.6402, 86.4309').lon, 86.4309);
+    for (const bad of ['', null, 'here', '122.6, 86', '22.6', '<b>1,2</b>']) equal(readPlace(bad), null);
+  });
 });
 
 suite('The 2-minute check', () => {

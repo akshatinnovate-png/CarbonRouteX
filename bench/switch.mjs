@@ -6,6 +6,8 @@ import { PlanEngine, normaliseWeights } from '../src/engines/plan.js';
 import { Optimizer } from '../src/engines/optimizer.js';
 import { PRESETS, SWITCH, VEHICLE_TYPES } from '../src/config.js';
 import { demoWorkspace } from '../src/core/demo.js';
+import { CHARGERS } from '../src/data/chargers.js';
+import { findCharger } from '../src/engines/charging.js';
 import { defaultInputs, judge, planSwitch, rankOptions } from '../src/engines/switch.js';
 
 const pack = JSON.parse(readFileSync(new URL('../src/data/jamshedpur.json', import.meta.url)));
@@ -32,6 +34,16 @@ for (const day of ['heavy', 'light']) {
   const [o] = rankOptions(options.map((x) => ({ ...x, ...judge(x, { ...terms, ...defaultInputs(x.type) }) })));
   console.log(`| ${day} | ${o.vehicle.callsign} | ${o.round.km.toFixed(0)} km, ${o.round.capacityUsedKg} kg | ₹${o.perMonth.toFixed(0)} | `
     + `${(o.payback / 12).toFixed(1)} years | ₹${(o.maxPrice / 1e5).toFixed(2)} lakh | ${o.verdict} |`);
+  const inputs = { ...terms, ...defaultInputs(o.type) };
+  const known = pack.chargers.map((roads, i) => ({ ...CHARGERS[i], roads }));
+  const stop = findCharger(o, known, inputs);
+  if (stop?.status === 'found') {
+    const at = (m) => `${Math.floor(m / 60)}:${String(Math.round(m % 60)).padStart(2, '0')}`;
+    console.log(`  Charger: ${stop.charger.name}, before ${stop.next}, ${stop.detourKm.toFixed(1)} km extra, arrives ${at(stop.arriveAt)}, `
+      + `${(stop.from * 100).toFixed(0)}% to ${(stop.to * 100).toFixed(0)}% in ${stop.minutes.toFixed(0)} min, back ${at(stop.backAt)}, can queue ${stop.queue} min a day`);
+    const cheaper = { ...o, ...judge(o, { ...inputs, evPrice: Math.floor(o.safePrice) }) };
+    console.log(`  At ₹${(o.safePrice / 1e5).toFixed(2)} lakh it can queue ${findCharger(cheaper, known, inputs).queue} min a day`);
+  } else console.log('  Charger:', stop?.status ?? 'not needed or not asked');
 }
 const cheapest = async (allDiesel) => {
   const { ws, optimizer } = setup('heavy', allDiesel);

@@ -8,13 +8,14 @@
 import { SWITCH, VEHICLE_TYPES } from '../../config.js';
 import { EV, on, emit } from '../../core/bus.js';
 import { DEMO_DAYS, startDemo } from '../../core/demo.js';
+import { findCharger, readPlace } from '../../engines/charging.js';
 import { balanceLine, defaultInputs, judge, rankOptions } from '../../engines/switch.js';
 import { el, mount, raf1, announce } from '../../util/dom.js';
-import { kg as fkg, money, num } from '../../util/format.js';
+import { clock, kg as fkg, money, num } from '../../util/format.js';
 import { lineChart } from '../charts.js';
 import { C } from '../../render/palette.js';
 import {
-  pageWithActions, card, chip, dataTable, empty, field, fieldRow, numberInput, statTile,
+  pageWithActions, card, chip, dataTable, empty, field, fieldRow, numberInput, statTile, textInput,
 } from '../components.js';
 
 const SUB = 'Which vehicle should go electric, which should not, and what price is worth paying.';
@@ -41,7 +42,7 @@ export function switchPage(store) {
     const saved = store.settings.switchReport ?? {};
     return {
       mode: saved.mode ?? 'new', days: saved.days ?? SWITCH.days, years: saved.years ?? SWITCH.years,
-      rate: saved.rate ?? SWITCH.rate, prices: saved.prices ?? {},
+      rate: saved.rate ?? SWITCH.rate, prices: saved.prices ?? {}, chargers: saved.chargers ?? [],
     };
   };
   const inputsFor = (type) => {
@@ -158,6 +159,7 @@ export function switchPage(store) {
       report.estimated ? el('p.switch-note', { text: 'Road distances here are straight-line estimates, because the road service could not be reached. Do not buy on this.' }) : null,
       answer(top));
     mount(resultsHost,
+      chargerCard(top, report),
       vehiclesCard(rows, report),
       top.verdict === 'cannot' ? null : el('div.grid-2', null, moneyCard(top), stressCard(top)),
       limits());
@@ -184,6 +186,55 @@ export function switchPage(store) {
         statTile('Most it is worth', lakh(o.maxPrice), { tone: 'gold' })));
   }
 
+  function chargerCard(o, report) {
+    const own = settings().chargers;
+    const stop = findCharger(o, report.chargers, o.inputs);
+    if (!stop) return null;
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    const body = [];
+    if (stop.status === 'found') {
+      const c = stop.charger;
+      body.push(
+        el('p.switch-stop', { text: `${c.name}${c.kw ? `, ${c.kw} kW` : ''}. ${stop.next ? `On the way to ${stop.next.split(',')[0]}` : 'On the way home'}, ${stop.detourKm < 0.5 ? 'no extra distance' : `about ${num(stop.detourKm)} km extra`}.` }),
+        el('div.tile-row', null,
+          statTile('Arrives there', clock(stop.arriveAt), { sub: `battery at ${pct(stop.from)}` }),
+          statTile('Charges for', `${num(Math.ceil(stop.minutes))} min`, { sub: `up to ${pct(stop.to)}` }),
+          statTile('Can wait in a queue', stop.queue ? `${stop.queue} min` : 'No time', { sub: 'every day', tone: stop.queue ? 'green' : 'red' })),
+        el('p.basis', null,
+          c.url ? el('span', null, 'Listed by ', el('a', { href: c.url, target: '_blank', rel: 'noopener', text: c.source }), `, seen ${c.seen}. `) : 'You added this charger. ',
+          'With a longer queue, a delivery is late or the EV stops paying back in time. Call before you buy: ask if it works, if it fits this vehicle’s plug, and how busy it gets.'));
+    } else if (stop.status === 'none') {
+      body.push(el('p.switch-stop', { text: `${stop.looked
+        ? `We know ${stop.looked} ${stop.looked === 1 ? 'charger' : 'chargers'} near here, and none fits this round.`
+        : 'We do not know any charger near here.'} Do not buy until you find one that fits.` }));
+    } else if (stop.status === 'unknown') {
+      body.push(el('p.switch-stop', { text: 'The road service could not be reached, so we could not check a charging stop. Make the report again when you are online.' }));
+    } else body.push(el('p.switch-stop', { text: `This round needs ${stop.stops} charges on the road. We can only check one, so plan these by hand first.` }));
+
+    const name = textInput({ placeholder: 'Name', maxlength: 60 });
+    const place = textInput({ placeholder: '22.6402, 86.4309' });
+    const problem = el('p.switch-problem', { role: 'alert' });
+    const change = async (chargers) => {
+      save({ chargers });
+      await store.findChargers();
+      renderResults();
+      announce('Charger list updated');
+    };
+    const add = () => {
+      const at = readPlace(place.value);
+      if (!at) { problem.textContent = 'Paste the two numbers a map gives you, like 22.6402, 86.4309.'; place.focus(); return; }
+      change([...own, { name: name.value.trim() || 'Your charger', ...at }]);
+    };
+    body.push(el('details.no-print', null, el('summary', { text: 'I know another charger' }),
+      el('div.stack-sm', null,
+        fieldRow(field('Charger name', name), field('Position from a map', place)), problem,
+        el('div.tile-row', null,
+          el('button.btn.btn--sm', { type: 'button', text: 'Add charger', onclick: add }),
+          own.length ? el('button.btn.btn--sm', { type: 'button', text: `Remove the ${own.length} I added`, onclick: () => change([]) }) : null))));
+    const chips = { found: ['Found one', 'green'], none: ['None found', 'red'], many: ['Check by hand', 'amber'], unknown: ['Not checked', 'amber'] };
+    return card('Can it charge on the way?', chip(...chips[stop.status]), el('div.stack-sm', null, ...body));
+  }
+
   function reason(o) {
     const parts = [];
     if (o.method === 'replan') {
@@ -202,7 +253,7 @@ export function switchPage(store) {
     } else if (o.perMonth <= 0) parts.push(`It would cost ${money(-o.perMonth)} more a month to run.`);
     else parts.push(`It does ${num(o.round.km)} km a day with ${num(o.round.capacityUsedKg)} kg and saves ${money(o.perMonth)} a month.`);
     if (!o.blockers.length && o.ev?.refuelStops) {
-      parts.push(`It needs ${o.ev.refuelStops} fast-charging stop${o.ev.refuelStops > 1 ? 's' : ''} on the road, already in the cost. Check a charger is there.`);
+      parts.push(`It needs ${o.ev.refuelStops} fast-charging stop${o.ev.refuelStops > 1 ? 's' : ''} on the road, already in the cost.`);
     }
     return parts.join(' ');
   }

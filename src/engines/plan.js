@@ -27,7 +27,7 @@ import { clamp } from '../util/math.js';
 import { unitsToFraction, stopEnergy } from './energy.js';
 import { intensityAt, planCharge, publicChargePrice } from './emissions.js';
 
-const ENERGY_RESERVE = 0.10; // never plan to arrive below 10% charge/fuel
+export const ENERGY_RESERVE = 0.10; // never plan to arrive below 10% charge/fuel
 /** A long rest after a day's driving. Not a legal model, but not nothing. */
 const REST_MINUTES = 9 * 60;
 

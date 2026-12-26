@@ -262,7 +262,7 @@ and offering those tabs greyed out would be worse than not offering them.
 | **Analyse** | Analytics | Baseline vs optimised, plus the route ledger |
 | | Carbon | Emissions breakdown and causal attribution |
 | | Electric | Charging sheet, diesel comparison, what to electrify next, sources |
-| | EV Switch | A printable buying report: replace, wait or keep, with seven stress tests |
+| | EV Switch | A printable buying report: replace, wait or keep, with seven stress tests and a check for a charger on the way |
 | | Events | Operational timeline and the alert centre |
 | **System** | Settings | Basemap, routing endpoints, account, import/export |
 
@@ -598,7 +598,7 @@ them — the public instances are rate-limited and offer no uptime guarantee.
 
 ```bash
 node tests/engines.test.mjs     # 103 tests: every engine
-node tests/defence.test.mjs     # 49 tests: every flaw fixed for v3, the EV Switch Report and the 2-minute check
+node tests/defence.test.mjs     # 51 tests: every flaw fixed for v3, the EV Switch Report, charging stops and the 2-minute check
 node bench/exact.mjs            # the optimiser against every possible plan
 node bench/run.mjs              # against published problems
 node bench/value.mjs            # what weighing carbon is worth
@@ -761,7 +761,7 @@ freight.
 - Elevation service for real gradient-aware energy modelling
 - Live traffic and grid-intensity adapters behind the existing service interfaces
 - Driver hours-of-service and multi-trip constraints
-- A real charger network, with locations and queues
+- A full charger network with live queues. Today the list has one charger, and owners can add their own
 - Pickup-and-delivery pairing and backhaul
 - Stochastic optimisation over travel-time distributions
 - A Web Worker for the optimiser, freeing the main thread entirely

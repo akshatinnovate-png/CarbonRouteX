@@ -91,6 +91,19 @@ rounds an EV already does well. The EV Switch Report asks the buying question.
 At the listing price of ₹11.3 lakh, the light day fails one stress test of seven.
 It passes all of them below ₹10.79 lakh.
 
+**Is there a charger where it needs one?** For VAN 04, yes, on paper. HPCL lists a
+60 kW charger at Kanan Filling Station, near Ghatshila. By OSRM road distances it is
+on the way from Mango to Ghatshila, with no extra distance. The van would arrive at
+11:43 with 48% left and charge to 91% in about 82 minutes. No delivery becomes late.
+It could also queue 65 minutes there every day and still pay back at the listing price.
+
+An early version of this check used straight lines. It chose a different stop and
+called the detour 1 km. The real road detour there is about 20 km, so the check now
+refuses to answer without road distances.
+
+*Limits: nobody has visited this charger. The listing does not say which plug it has
+or whether it works today. Charging at half speed above 80% is our guess.*
+
 We also checked the two e-Vans the heavy day already has. Planned for lowest cost,
 that fleet costs ₹7,405 a day. An all-diesel fleet costs ₹7,402. **On that day the
 two EVs save no money at all.** What they save there is carbon.
